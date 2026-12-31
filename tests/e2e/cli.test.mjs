@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readdirSync } from 'node:fs'
 import { test } from 'node:test'
-import { canConnect, startServer } from '../helpers/server.mjs'
+import { runCli, startServer } from '../helpers/server.mjs'
 
 const COMMANDS = ['serve', 'login', 'status']
 const VARIABLES = {
@@ -29,30 +29,30 @@ function assertUsage(text) {
   }
 }
 
-async function assertNothingStarted(run) {
-  assert.equal(await canConnect('127.0.0.1', run.port), false)
-  assert.deepEqual(readdirSync(run.dataDir), [])
+// runCli watches the port while the command runs; only startServer exposes the data folder.
+async function assertExitsWithoutStarting(arg, code) {
+  const cli = await runCli([arg])
+  assert.equal(cli.outcome, 'exited', `${arg} ${cli.stderr}`)
+  assert.equal(cli.code, code, `${arg} ${cli.stderr}`)
+  await withRun([arg], (run) => {
+    assert.equal(run.outcome, 'exited', `${arg} ${run.stderr}`)
+    assert.equal(run.code, code, `${arg} ${run.stderr}`)
+    assert.deepEqual(readdirSync(run.dataDir), [])
+  })
+  return cli
 }
 
 test('P-7.1 help, --help and -h print the usage text and start nothing', async () => {
   for (const arg of ['help', '--help', '-h']) {
-    await withRun([arg], async (run) => {
-      assert.equal(run.outcome, 'exited', `${arg} ${run.stderr}`)
-      assert.equal(run.code, 0, `${arg} ${run.stderr}`)
-      assertUsage(run.stdout)
-      await assertNothingStarted(run)
-    })
+    const { stdout } = await assertExitsWithoutStarting(arg, 0)
+    assertUsage(stdout)
   }
 })
 
 test('P-7.2 an unknown command exits 2 with the usage text and starts nothing', async () => {
-  await withRun(['stauts'], async (run) => {
-    assert.equal(run.outcome, 'exited', run.stderr)
-    assert.equal(run.code, 2, run.stderr)
-    assert.ok(run.stderr.includes('unknown command: stauts'), run.stderr)
-    assertUsage(run.stderr)
-    await assertNothingStarted(run)
-  })
+  const { stderr } = await assertExitsWithoutStarting('stauts', 2)
+  assert.ok(stderr.includes('unknown command: stauts'), stderr)
+  assertUsage(stderr)
 })
 
 test('P-7.3 no argument and serve each answer on /health', async () => {

@@ -5,7 +5,7 @@ const VIDEO_MAX_FRAMES: u64 = 64
 
 /// One video -> interleaved frame block JSON, mimicking codex CLI's
 /// `<image ...>` wrapping around each data-URL frame.
-fn frame_blocks(body: [u8], span: VideoSpan) -> Vec<u8> needs { std.sys.Fs, std.sys.Random, std.sys.Process } fails { VideoError } {
+fn frame_blocks(body: [u8], span: VideoSpan, root: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Random, std.sys.Process } fails { VideoError } {
     let marker = ";base64,"
     let pos = match try span.file_data.find(marker) {
         .Ok(p) => p
@@ -20,16 +20,10 @@ fn frame_blocks(body: [u8], span: VideoSpan) -> Vec<u8> needs { std.sys.Fs, std.
     if video.is_empty() {
         fail VideoError.Failed("empty video payload")
     }
-    let id = match try std.Uuid.v4() {
-        .Ok(v) => v.text()
-        .Err(_) => fail VideoError.Failed("could not name a temp dir for frames")
-    }
-    let dir = "/tmp/codex-video-${id}"
-    let made: Option<()> = try std.sys.Fs.make_dir_all(dir)
-    match made {
-        .Some(_) => ()
-        .None => fail VideoError.Failed("could not create a temp dir for frames")
-    }
+    with_video_dir<Vec<u8>, VideoError>(root) { dir => frames_in(dir, mime, video)? }?
+}
+
+fn frames_in(dir: str, mime: str, video: Vec<u8>) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { VideoError } {
     let inp = std.path.join(dir, "in.${mime_ext(mime)}")
     let wrote: Option<()> = try std.sys.Fs.write(inp, video)
     match wrote {
@@ -82,13 +76,6 @@ fn frame_blocks(body: [u8], span: VideoSpan) -> Vec<u8> needs { std.sys.Fs, std.
             buf.push_str(",")
         }
         n += 1
-    }
-    // Frames are all in `buf` now; only then is the temp dir safe to remove.
-    // A failed cleanup must not fail a request whose frames are already read.
-    let cleanup: Option<std.sys.Output> = try run_sh("rm -rf '${dir}'")
-    match cleanup {
-        .Some(_) => ()
-        .None => ()
     }
     buf.into_vec()
 }

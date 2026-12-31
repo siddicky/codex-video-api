@@ -50,7 +50,7 @@ Without `"stream": true`, when Codex answers 200, the server returns, as JSON, t
 
 With `"stream": true` a successful reply is SSE, and all of it arrives only once the model has finished. The server passes on what Codex sent and does not check that it is SSE.
 
-For a reply from Codex that is not 200, the status and body are passed on, and the content type too, or `application/json` when Codex names none. This holds with or without `"stream": true`.
+For a reply from Codex that is not 200, the status and body are passed on, and the content type too, or `application/json` when Codex names none. This holds with or without `"stream": true`. The one change to the body: every copy of the server's current access token in it is replaced with `[redacted]`.
 
 ## Errors
 

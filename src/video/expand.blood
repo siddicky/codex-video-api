@@ -9,9 +9,9 @@ pub enum VideoError {
     Failed(str)
 }
 
-/// Replaces every video block with its extracted frames. Frames come from one
-/// ffmpeg pass per video; errors name the failing tool with its stderr. Each
-/// video gets its own temp folder under `root`, gone when this returns.
+/// Replaces every video block with its extracted frames, one ffmpeg pass per
+/// video; errors name the failing tool with its stderr. Each video's temp folder
+/// under `root` is removed before this returns; a failed removal is ignored.
 pub fn expand_video_inputs(body: [u8], root: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Random, std.sys.Process } fails { VideoError } {
     let spans = match try video_spans(body) {
         .Ok(s) => s

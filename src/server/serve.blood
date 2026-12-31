@@ -1,0 +1,53 @@
+namespace codex_video_api
+
+fn serve_loop(cfg: Config) needs { std.sys.Net, std.sys.Clock, std.sys.Poll, http.StreamApp } fails { std.sys.IoError, http.RouteConflict } {
+    let router = http.compile_stream_app()?
+    let addr = std.sys.SocketAddr.V4 { ip: cfg.host, port: cfg.port }
+    let listener = std.sys.Net.listen(addr, std.sys.ListenOptions {})?
+    let nb: Option<()> = try std.sys.Net.set_nonblocking(listener, true)
+    if nb is .None {
+        std.sys.Net.close(move listener)?
+        fail std.sys.IoError { kind: std.sys.IoKind.UnexpectedEof, path: "listener" }
+    }
+    let lraw = listener.borrow().raw_fd()
+    let outcome = run_reactor(lraw, router, cfg)
+    std.sys.Net.close(move listener)?
+    outcome?
+}
+
+fn run_reactor(
+    lraw: i32,
+    router: http.Router,
+    cfg: Config,
+) -> Result<(), std.sys.IoError> needs { http.StreamApp, std.sys.Clock, std.sys.Poll, std.sys.Net } {
+    let opened_r = try http.Reactor.open(http.Config { max_body: 134_217_728 }, lraw, 64)
+    let r: http.Reactor = match opened_r {
+        .Ok(r) => r
+        .Err(e) => return .Err(e)
+    }
+    let t = http.SocketTransport { listener: lraw }
+    let date_cache = http.DateCache.new()
+    let serving = true
+    while serving {
+        let now = date_cache.now()
+        match try r.wait_until(now.ms, .Some(50)) {
+            .Ok(()) => ()
+            .Err(e) => {
+                r.close_sockets(t)
+                return .Err(e)
+            }
+        }
+        match try r.dispatch_stream_service_sockets(t, router, now) {
+            .Ok(()) => ()
+            .Err(e) => {
+                r.close_sockets(t)
+                return .Err(e)
+            }
+        }
+        if r.is_drained() {
+            serving = false
+        }
+    }
+    r.close_sockets(t)
+    .Ok(())
+}

@@ -1,0 +1,60 @@
+namespace codex_video_api
+
+/// Inline video expansion for /v1/responses: an `input_file` block carrying a
+/// base64 data URL is replaced with ffmpeg-extracted PNG frames in the exact
+/// interleaved shape codex CLI sends for frame sequences (wrapped image text,
+/// data-URL input_image, closing text), so the model sees a video the same way
+/// it sees codex exec's `--image` frame lists.
+pub enum VideoError {
+    Failed(str)
+}
+
+/// Replaces every video block with its extracted frames, one ffmpeg pass per
+/// video. When a tool fails, the error holds its stderr. Each video's temp folder
+/// under `root` is removed before this returns; a failed removal is ignored.
+pub fn expand_video_inputs(body: [u8], root: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Random, std.sys.Process } fails { VideoError } {
+    let spans = match try video_spans(body) {
+        .Ok(s) => s
+        .Err(_) => fail VideoError.Failed("request body is not valid JSON")
+    }
+    if spans.is_empty() {
+        return body.to_vec()
+    }
+    let out = std.bytes.Bytes.with_capacity(body.len + 1_048_576)
+    let at: u64 = 0
+    let i: u64 = 0
+    while i < spans.len() {
+        let span = spans.get_cloned(i) ?? VideoSpan { start: 0, end: 0, file_data: "" }
+        out.push_bytes(body[at..span.start])
+        out.push_bytes(frame_blocks(body, span, root)?)
+        at = span.end
+        i += 1
+    }
+    out.push_bytes(body[at..])
+    out.into_vec()
+}
+
+/// Creates `<root>/codex-video-<uuid>`, runs `work` with its path and removes
+/// that folder however `work` ends. A failed removal is not reported.
+fn with_video_dir<R, E>(root: str, work: str -> R from { work } fails E) -> R needs { std.sys.Fs, std.sys.Random } fails { VideoError, E } {
+    let id = match try std.Uuid.v4() {
+        .Ok(v) => v.text()
+        .Err(_) => fail VideoError.Failed("could not name a temp dir for frames")
+    }
+    let dir = std.path.join(root, "codex-video-${id}")
+    let made: Option<()> = try std.sys.Fs.create_dir(dir)
+    match made {
+        .Some(_) => ()
+        .None => fail VideoError.Failed("could not create a temp dir for frames")
+    }
+    defer remove_video_dir(dir)
+    work(dir)?
+}
+
+fn remove_video_dir(dir: str) needs { std.sys.Fs } {
+    let removed: Option<()> = try std.sys.Fs.remove_tree(dir)
+    match removed {
+        .Some(_) => ()
+        .None => ()
+    }
+}

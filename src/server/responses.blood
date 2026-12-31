@@ -1,0 +1,102 @@
+namespace codex_video_api
+
+pub enum Plan {
+    Chatgpt
+}
+
+pub struct Pending {
+    pub plan: Plan
+    pub body: Vec<u8>
+    pub passthrough: Vec<Header>
+    pub want_stream: bool
+}
+
+fn handle_responses(
+    state: ProxyState,
+    id: http.ConnId,
+    req: http.Request,
+    date: [u8],
+    mut tx: std.bytes.Bytes,
+) -> http.StreamAction needs { std.sys.Fs, std.sys.Clock, http.Client, std.sys.Random, std.sys.Stdio, std.sys.Process } {
+    if !auth_ok(state, req) {
+        write_full(mut tx, 401, date, "application/json", openai_error_body("invalid x-api-key"))
+        return http.StreamAction.Respond
+    }
+    let raw = req.body_bytes()
+    let expanded: Vec<u8> = match try expand_video_inputs(raw, "/tmp") {
+        .Ok(v) => v
+        .Err(VideoError.Failed(msg)) => {
+            write_full(mut tx, 400, date, "application/json", openai_error_body("video expansion failed: ${msg}"))
+            return http.StreamAction.Respond
+        }
+    }
+    let body_opt: Option<Vec<u8>> = try edit_chatgpt_body(expanded, "")
+    let body: Vec<u8> = match body_opt {
+        .Some(b) => b
+        .None => {
+            write_full(mut tx, 400, date, "application/json", openai_error_body("request body is not valid JSON"))
+            return http.StreamAction.Respond
+        }
+    }
+    let ws_opt: Option<bool> = try wants_stream(raw, false)
+    let want_stream: bool = match ws_opt {
+        .Some(w) => w
+        .None => {
+            write_full(mut tx, 400, date, "application/json", openai_error_body("request body is not valid JSON"))
+            return http.StreamAction.Respond
+        }
+    }
+    let passthrough = collect_passthrough(req)
+    let rep_opt: Option<Reply> = try blocking_reply(state, Pending { plan: Plan.Chatgpt, body, passthrough, want_stream }, date)
+    match rep_opt {
+        .Some(rep) => {
+            write_full(mut tx, rep.status, date, rep.content_type, rep.body)
+            return http.StreamAction.Respond
+        }
+        .None => {
+            write_full(mut tx, 502, date, "application/json", openai_error_body("the upstream call failed"))
+            return http.StreamAction.Respond
+        }
+    }
+}
+
+/// Answers with one buffered upstream call.
+fn blocking_reply(state: ProxyState, move p: Pending, date: [u8]) -> Reply needs { std.sys.Fs, std.sys.Clock, http.Client, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError, http.ClientError } {
+    let token_state: TokState = ensure_fresh_chatgpt(state.cfg.data_dir)?
+    match token_state {
+        TokState.NeedsLogin(cmd) => {
+            Reply { status: 503, content_type: "application/json", body: openai_error_body("no valid grant; run `$cmd`") }
+        }
+        TokState.ChatgptTok(tokens) => {
+            let sid: str = match try std.Uuid.v4() {
+                .Ok(id) => id.text()
+                .Err(_) => return Reply { status: 502, content_type: "application/json", body: openai_error_body("no randomness for a session id") }
+            }
+            let req = build_chatgpt_request(state.cfg, tokens, p.body, p.passthrough, sid)
+            let res = http.Client.execute(req)?
+            if res.status == 200 && !p.want_stream {
+                let completed = extract_completed_response(res.body)
+                if completed.len() > 0 {
+                    return Reply { status: 200, content_type: "application/json", body: completed }
+                }
+            }
+            let content_type = content_type_of(res)
+            if res.status == 200 {
+                return Reply { status: 200, content_type, body: res.body }
+            }
+            let clean_type = redact(std.bytes.of_str(content_type), tokens.access_token)
+            Reply {
+                status: res.status,
+                content_type: clean_type.to_str() ?? "application/json",
+                body: redact(res.body, tokens.access_token),
+            }
+        }
+    }
+}
+
+fn content_type_of(res: http.ClientResponse) -> str {
+    match res.headers.get("content-type") {
+        .Some(v) => v
+        .None => "application/json"
+    }
+}

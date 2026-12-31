@@ -1,0 +1,87 @@
+namespace codex_video_api
+
+// PKCE login for the proxy's own ChatGPT (Codex) grant. Nothing
+// here reads or writes clauth or Codex credential files.
+
+pub const CODEX_AUTHORIZE_URL: str = "https://auth.openai.com/oauth/authorize"
+
+pub struct LoginOutcome {
+    pub chatgpt: Option<ChatgptTokens>
+    pub note: str
+}
+
+/// Interactive ChatGPT login. Prints the authorize URL, waits for the loopback
+/// redirect (falling back to a pasted URL), exchanges the code, saves the
+/// tokens, and returns the stored record.
+pub fn login(data_dir: str) -> LoginOutcome needs { std.sys.Net, std.sys.Stdio, std.sys.Random, std.sys.Clock, http.Client, std.sys.Fs } fails { std.sys.IoError, std.os.Errno } {
+    let verifier = pkce_verifier()?
+    let challenge = pkce_challenge(verifier)
+    let state = state_param(verifier)
+    let url = "${CODEX_AUTHORIZE_URL}?response_type=code&client_id=${CODEX_CLIENT_ID}&redirect_uri=${CODEX_REDIRECT}&scope=openid%20profile%20email%20offline_access%20api.connectors.read%20api.connectors.invoke&state=${state}&code_challenge=${challenge}&code_challenge_method=S256&id_token_add_organizations=true&codex_cli_simplified_flow=true&originator=${CODEX_ORIGINATOR}"
+    std.sys.Stdio.eprintln("Open this URL to log in to ChatGPT:")
+    std.sys.Stdio.eprintln(url)
+    finish_login(wait_for_redirect(1455)?, state, verifier, data_dir)
+}
+
+/// Completes a login from the listener's request line, or from a redirect URL
+/// pasted on standard input when that line has no code. Nothing is exchanged
+/// unless the redirect carries `state`.
+pub fn finish_login(request_line: str, state: str, verifier: str, data_dir: str) -> LoginOutcome needs { std.sys.Stdio, std.sys.Clock, http.Client, std.sys.Fs } {
+    let target = request_target(request_line)
+    let source = if query_value(target, "code").is_empty() {
+        match try prompt_paste() {
+            .Ok(pasted) => pasted
+            .Err(_) => return login_failed("standard input could not be read")
+        }
+    } else {
+        target
+    }
+    let code = match try redirect_code(source, state) {
+        .Ok(code) => code
+        .Err(RedirectErr.NoCode) => return login_failed("the redirect has no code")
+        .Err(RedirectErr.StateMismatch) => return login_failed("the redirect state is missing or does not match")
+    }
+    match exchange_chatgpt(code, verifier) {
+        .Ok(reply) => {
+            let now = std.sys.Clock.now() / 1_000_000
+            let access = reply.access_token.clone()
+            let tokens = ChatgptTokens {
+                access_token: access.clone(),
+                refresh_token: reply.refresh_token.clone(),
+                account_id: jwt_claims(access).account_id,
+                expires_at: now + reply.expires_in * 1000,
+            }
+            let out = LoginOutcome { chatgpt: .Some(tokens.clone()), note: "chatgpt tokens saved" }
+            let wanted = std.json.encode<ChatgptTokens>(tokens.clone())
+            match try save_chatgpt(tokens, data_dir) {
+                .Ok(_) => out
+                .Err(_) => if token_file_holds(wanted, data_dir) {
+                    out
+                } else {
+                    login_failed("the login could not be saved")
+                }
+            }
+        }
+        .Err(RefreshErr.InvalidGrant) => login_failed("the token endpoint rejected the code (invalid_grant)")
+        .Err(RefreshErr.Failed(reason)) => login_failed(exchange_failure(reason))
+    }
+}
+
+fn token_file_holds(wanted: str, data_dir: str) -> bool needs { std.sys.Fs } {
+    match load_chatgpt(data_dir) {
+        .Some(stored) => std.json.encode<ChatgptTokens>(stored) == wanted
+        .None => false
+    }
+}
+
+fn exchange_failure(reason: str) -> str {
+    if reason == "token reply not parseable" {
+        "token reply not parseable"
+    } else {
+        "the token request failed"
+    }
+}
+
+fn login_failed(why: str) -> LoginOutcome {
+    LoginOutcome { chatgpt: .None, note: "chatgpt login failed: $why" }
+}

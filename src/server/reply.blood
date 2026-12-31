@@ -1,0 +1,53 @@
+namespace codex_video_api
+
+pub struct Reply {
+    pub status: u16
+    pub content_type: str
+    pub body: Vec<u8>
+}
+
+/// A buffered JSON error reply in the OpenAI family's shape.
+pub fn openai_error_body(message: str) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(message.len() + 96)
+    out.push_str("{\"error\":{\"message\":")
+    std.json.push_str(mut out, message)
+    out.push_str(",\"type\":\"invalid_request_error\",\"code\":null}}")
+    out.into_vec()
+}
+
+/// `body` with every occurrence of `secret` replaced by `[redacted]`.
+pub fn redact(body: [u8], secret: str) -> Vec<u8> {
+    if secret.is_empty() {
+        return body.to_vec()
+    }
+    let needle = std.bytes.of_str(secret)
+    let out = std.bytes.Bytes.with_capacity(body.len)
+    let i: u64 = 0
+    while i < body.len {
+        if i + needle.len() <= body.len && bytes_eq(body[i..i + needle.len()], needle) {
+            out.push_str("[redacted]")
+            i += needle.len()
+        } else {
+            out.push_byte(body[i])
+            i += 1
+        }
+    }
+    out.into_vec()
+}
+
+/// A complete HTTP/1.1 reply written straight into the connection buffer.
+pub fn write_full(
+    mut tx: std.bytes.Bytes,
+    status: u16,
+    date: [u8],
+    content_type: str,
+    body: Vec<u8>,
+) {
+    let w = http.begin_response(mut tx, status, date)
+    if content_type.len() > 0 {
+        let _ = w.header(mut tx, "content-type", content_type)
+    }
+    let b = w.begin_body_sized(mut tx, body.len())
+    tx.push_bytes(body)
+    http.end_response(mut tx, b)
+}

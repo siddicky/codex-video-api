@@ -1,0 +1,35 @@
+namespace codex_video_api
+
+test "set_member replaces an existing member in place" {
+    let body = r#"{"model":"m","system":"old","max_tokens":9}"#
+    let out = set_member(std.bytes.of_str(body), "system", r#"[{"type":"text","text":"hi"}]"#)?
+    let text = out.to_str()?
+    assert text.contains(r#""system":[{"type":"text","text":"hi"}]"#)
+    assert text.contains(r#""model":"m""#)
+    assert text.contains(r#""max_tokens":9"#)
+}
+
+test "set_member inserts into an object with and without members" {
+    let out = set_member(std.bytes.of_str(r#"{"a":1}"#), "b", "2")?
+    assert out.to_str()? == r#"{"b":2,"a":1}"#
+    let empty = set_member(std.bytes.of_str("{}"), "b", "2")?
+    assert empty.to_str()? == r#"{"b":2}"#
+}
+
+test "set_member replaces the first member including its comma" {
+    let out = set_member(std.bytes.of_str(r#"{"a":1,"b":2}"#), "a", "9")?
+    assert out.to_str()? == r#"{"a":9,"b":2}"#
+}
+
+test "set_member replaces the last member without leaving a comma" {
+    let out = set_member(std.bytes.of_str(r#"{"a":1,"b":2}"#), "b", "7")?
+    assert out.to_str()? == r#"{"a":1,"b":7}"#
+}
+
+test "remove_member keeps commas balanced in every position" {
+    assert remove_member(std.bytes.of_str(r#"{"a":1,"b":2,"c":3}"#), "b")?.to_str()? == r#"{"a":1,"c":3}"#
+    assert remove_member(std.bytes.of_str(r#"{"a":1,"b":2}"#), "a")?.to_str()? == r#"{"b":2}"#
+    assert remove_member(std.bytes.of_str(r#"{"a":1,"b":2}"#), "b")?.to_str()? == r#"{"a":1}"#
+    assert remove_member(std.bytes.of_str(r#"{"only":1}"#), "only")?.to_str()? == "{}"
+    assert remove_member(std.bytes.of_str(r#"{"a":1}"#), "zz")?.to_str()? == r#"{"a":1}"#
+}

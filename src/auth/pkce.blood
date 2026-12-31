@@ -1,0 +1,19 @@
+namespace codex_video_api
+
+/// The PKCE code verifier: 64 random bytes, base64url without padding.
+pub fn pkce_verifier() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let raw = std.sys.Random.bytes(64)?
+    std.enc.base64_str(raw, std.enc.Base64.UrlNoPad)
+}
+
+fn pkce_challenge(verifier: str) -> str {
+    std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(verifier)), std.enc.Base64.UrlNoPad)
+}
+
+fn state_param(verifier: str) -> str {
+    let digest = std.crypto.sha256(std.bytes.of_str("s:$verifier"))
+    let enc = std.enc.base64_str(digest, std.enc.Base64.UrlNoPad)
+    let cut = std.bytes.Bytes.with_capacity(16)
+    cut.push_str(enc[0..16])
+    cut.to_str() ?? ""
+}

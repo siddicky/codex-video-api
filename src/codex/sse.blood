@@ -1,0 +1,84 @@
+namespace codex_video_api
+
+/// The `response` member on the first line of a buffered upstream stream that
+/// holds the text `"type":"response.completed"`, or empty when no line does or
+/// the member cannot be read.
+pub fn extract_completed_response(sse: [u8]) -> Vec<u8> {
+    let marker = std.bytes.of_str("\"type\":\"response.completed\"")
+    let found: u64 = 0
+    let has = false
+    let i: u64 = 0
+    while i + marker.len() <= sse.len {
+        if bytes_eq(sse[i..i + marker.len()], marker) {
+            found = i
+            has = true
+            i = sse.len
+        } else {
+            i += 1
+        }
+    }
+    if !has {
+        return Vec.new()
+    }
+    // The event data line holds a JSON object; walk back to the line start,
+    // then take the first `{` from there as the object's opening brace.
+    let line_start = found
+    while line_start > 0 && sse[line_start - 1] != 10 {
+        line_start -= 1
+    }
+    let brace_at: u64 = 0
+    let brace_has = false
+    let j = line_start
+    while j < sse.len {
+        if sse[j] == 123 {
+            brace_at = j
+            brace_has = true
+            j = sse.len
+        } else {
+            j += 1
+        }
+    }
+    if !brace_has {
+        return Vec.new()
+    }
+    let p = std.json.Pull.new(sse[brace_at..])
+    let kind = match try p.peek_kind() {
+        .Ok(k) => k
+        .Err(_) => return Vec.new()
+    }
+    if kind != .Object {
+        return Vec.new()
+    }
+    let _ = try p.enter_object()
+    let more = true
+    while more {
+        match try p.next_field_key() {
+            .Ok(.Some(raw_key)) => {
+                let is_response = std.json.key_eq(raw_key, "response")
+                let raw = match try p.read_raw() {
+                    .Ok(r) => r
+                    .Err(_) => return Vec.new()
+                }
+                if is_response {
+                    return raw.to_vec()
+                }
+            }
+            _ => more = false
+        }
+    }
+    Vec.new()
+}
+
+fn bytes_eq(a: [u8], b: [u8]) -> bool {
+    if a.len != b.len {
+        return false
+    }
+    let i: u64 = 0
+    while i < a.len {
+        if a[i] != b[i] {
+            return false
+        }
+        i += 1
+    }
+    true
+}

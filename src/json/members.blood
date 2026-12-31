@@ -1,0 +1,126 @@
+namespace codex_video_api
+
+/// Byte-level edits of top-level JSON object members. The rest of the body is
+/// forwarded exactly as the client sent it, so nothing but the edited member
+/// moves.
+@derive(Copy)
+pub struct MemberSpan {
+    start: u64
+    end: u64
+    /// True when the member is the object's first, so the span starts right
+    /// after `{` and any separating comma sits after the value instead.
+    first: bool
+    /// True when the span ends with the member's separating comma, so a
+    /// replacement must re-emit one.
+    had_comma: bool
+}
+
+fn skip_ws(body: [u8], from: u64) -> u64 {
+    let at: u64 = from
+    while at < body.len && is_ws(body[at]) {
+        at += 1
+    }
+    at
+}
+
+fn is_ws(b: u8) -> bool {
+    b == 32 || b == 9 || b == 10 || b == 13
+}
+
+/// The byte span of the top-level member `key`, from just after the previous
+/// member's value (or just after `{`) through its value and, when it is the
+/// first member and another follows, the comma after it. Removing or replacing
+/// that span keeps the object's commas balanced. None when `body` is not an
+/// object or the member is absent.
+fn member_span(body: [u8], key: str) -> Option<MemberSpan> fails { std.json.Bad } {
+    let p = std.json.Pull.new(body)
+    if p.peek_kind()? != .Object { return .None }
+    p.enter_object()?
+    let prev_end: u64 = p.offset()
+    let found: Option<MemberSpan> = .None
+    let first = true
+    let more = true
+    while more {
+        match p.next_field_key()? {
+            .Some(raw_key) => {
+                let matched = std.json.key_eq(raw_key, key)
+                let _raw = p.read_raw()?
+                let value_end = p.offset()
+                if matched {
+                    let after = skip_ws(body, value_end)
+                    let end = value_end
+                    let had_comma = false
+                    if first && after < body.len && body[after] == 44 {
+                        end = after + 1
+                        had_comma = true
+                    }
+                    let end = end
+                    let had_comma = had_comma
+                    found = .Some(MemberSpan { start: prev_end, end, first, had_comma })
+                    more = false
+                } else {
+                    prev_end = value_end
+                    first = false
+                }
+            }
+            .None => more = false
+        }
+    }
+    found
+}
+
+/// Replaces the top-level member `key` with `"key": <raw>`, inserting it right
+/// after `{` when absent. The caller's `raw` must be one JSON value.
+pub fn set_member(body: [u8], key: str, raw: str) -> Vec<u8> fails { std.json.Bad } {
+    match member_span(body, key)? {
+        .Some(span) => {
+            let out = std.bytes.Bytes.with_capacity(body.len + raw.len + key.len + 2)
+            out.push_bytes(body[0..span.start])
+            if !span.first {
+                out.push_str(",")
+            }
+            out.push_str("\"$key\":$raw")
+            if span.had_comma {
+                out.push_str(",")
+            }
+            out.push_bytes(body[span.end..])
+            out.into_vec()
+        }
+        .None => {
+            let p = std.json.Pull.new(body)
+            if p.peek_kind()? != .Object {
+                fail std.json.Bad { at: 0, field: .None, expected: "object", found: .Other }
+            }
+            p.enter_object()?
+            let has_members = p.next_field_key()? is .Some
+            let out = std.bytes.Bytes.with_capacity(body.len + raw.len + key.len + 16)
+            out.push_bytes(body[0..1])
+            out.push_str("\"$key\":$raw")
+            if has_members {
+                out.push_str(",")
+            }
+            out.push_bytes(body[1..])
+            out.into_vec()
+        }
+    }
+}
+
+/// Removes the top-level member `key`, taking a separating comma with it.
+pub fn remove_member(body: [u8], key: str) -> Vec<u8> fails { std.json.Bad } {
+    match member_span(body, key)? {
+        .None => body.to_vec()
+        .Some(span) => {
+            let out = std.bytes.Bytes.with_capacity(body.len)
+            out.push_bytes(body[0..span.start])
+            out.push_bytes(body[span.end..])
+            out.into_vec()
+        }
+    }
+}
+
+/// The decoded string of a JSON string value starting at `at`, else empty.
+fn str_value_at(body: [u8], at: u64) -> str fails { std.json.Bad } {
+    let p = std.json.Pull.new(body[at..])
+    if p.peek_kind()? != .Str { return "" }
+    p.read_str()?
+}

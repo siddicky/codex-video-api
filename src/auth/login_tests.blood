@@ -1,0 +1,229 @@
+namespace codex_video_api
+
+const STATE: str = "expected-state-1"
+const FORGED: str = "forged-state-9"
+const VERIFIER: str = "verifier-abc123"
+const CODE: str = "code-xyz789"
+const STORED: str = "{\"access_token\":\"stored-access\",\"refresh_token\":\"stored-refresh\",\"account_id\":\"acct-old\",\"expires_at\":7}"
+const NO_CODE_LINE: str = "GET /favicon.ico HTTP/1.1\r"
+
+struct Login {
+    tokens: Option<ChatgptTokens>
+    note: str
+    forms: Vec<str>
+    file: str
+}
+
+fn callback_line(query: str) -> str {
+    "GET /auth/callback?$query HTTP/1.1\r"
+}
+
+fn pasted_url(query: str) -> str {
+    "http://localhost:1455/auth/callback?$query\n"
+}
+
+fn access_token() -> str {
+    let payload = "{\"https://api.openai.com/auth\":{\"chatgpt_account_id\":\"acct-new\"}}"
+    let encoded = std.enc.base64_str(std.bytes.of_str(payload), std.enc.Base64.UrlNoPad)
+    "eyJhbGciOiJub25lIn0.$encoded.sig"
+}
+
+fn token_reply() -> str {
+    "{\"access_token\":\"${access_token()}\",\"refresh_token\":\"new-refresh\",\"expires_in\":3600}"
+}
+
+fn finish_in(dir: str, line: str, pasted: str, status: u16, reply: str) -> Login needs { std.sys.Fs } fails { std.Malformed } {
+    let path = chatgpt_path(dir)
+    let route = http.StubRoute.text(http.Method.Post, http.StubMatch.Url { url: CODEX_TOKEN_URL }, status, reply)
+    let config = http.ClientStubConfig.with_route(http.ClientStubConfig.empty(), route)
+    provide { std.sys.Stdio.Capture, http.Client.Stub(config), std.sys.Clock.Fixed } {
+        std.sys.Stdio.Capture.feed_text(pasted)
+        let outcome = finish_login(line, STATE, VERIFIER, dir)
+        let forms: Vec<str> = []
+        for request in http.ClientStubCtrl.requests() {
+            match request.body {
+                http.ClientBody.Bytes { data } => forms.push(std.text.from_utf8_slice(data)?)
+                _ => forms.push("")
+            }
+        }
+        let written: Option<str> = try std.sys.Fs.read_text(path)
+        Login {
+            tokens: outcome.chatgpt.clone(),
+            note: outcome.note.clone(),
+            forms,
+            file: written ?? "",
+        }
+    }
+}
+
+fn finish(line: str, pasted: str, status: u16, reply: str) -> Login needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
+    let dir = std.r#test.TempDir.with_prefix("codex-video-login")?
+    defer dir.close()?
+    std.sys.Fs.write(chatgpt_path(dir.path()), std.bytes.of_str(STORED))?
+    finish_in(dir.path(), line, pasted, status, reply)?
+}
+
+fn set_mode(mode: str, path: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("/bin/chmod")
+    std.sys.arg(mut cmd, mode)
+    std.sys.arg(mut cmd, path)
+    let _ = std.sys.Process.run(cmd)?
+}
+
+fn assert_refused(login: Login, why: str) needs { std.test.Asserts } {
+    assert login.tokens.is_none()
+    assert login.note.contains(why)
+    for secret in [CODE, STATE, FORGED, VERIFIER, "leaked-token", "stored-access", "stored-refresh"] {
+        assert !login.note.contains(secret)
+    }
+    assert login.file == STORED
+}
+
+fn assert_saved(login: Login, code: str) needs { std.test.Asserts } fails { std.json.Bad } {
+    assert login.forms.len() == 1
+    assert login.forms[0].contains("&code=$code&")
+    assert login.forms[0].ends_with("&code_verifier=$VERIFIER")
+    assert login.tokens.is_some()
+    let saved = std.json.decode<ChatgptTokens>(login.file)?
+    let returned = login.tokens.clone() ?? saved.clone()
+    for tokens in [returned, saved] {
+        assert tokens.access_token == access_token()
+        assert tokens.refresh_token == "new-refresh"
+        assert tokens.account_id == "acct-new"
+        assert tokens.expires_at == 3_600_000
+    }
+}
+
+test "P-4.1 a wrong or missing state on the listener line returns no tokens and names state" {
+    provide { std.sys.Host } {
+        for query in ["code=$CODE&state=$FORGED", "code=$CODE"] {
+            let login = finish(callback_line(query), pasted_url("code=$CODE&state=$STATE"), 200, token_reply())?
+            assert_refused(login, "state")
+        }
+    }
+}
+
+test "P-4.2 a wrong or missing state sends no request and keeps the token file" {
+    provide { std.sys.Host } {
+        for query in ["code=$CODE&state=$FORGED", "code=$CODE"] {
+            let login = finish(callback_line(query), "", 200, token_reply())?
+            assert login.forms.len() == 0
+            assert login.file == STORED
+        }
+    }
+}
+
+test "P-4.3 the right state exchanges the code and verifier once and saves the reply" {
+    provide { std.sys.Host } {
+        let login = finish(callback_line("code=$CODE&state=$STATE"), "", 200, token_reply())?
+        assert_saved(login, CODE)?
+    }
+}
+
+test "P-4.3 a token endpoint error or unreadable reply keeps the token file and leaks nothing" {
+    provide { std.sys.Host } {
+        let echo = "$CODE $STATE $VERIFIER leaked-token"
+        let cases: [(u16, str, str)] = [
+            (400, "{\"error\":\"invalid_grant\",\"detail\":\"$echo\"}", "invalid_grant"),
+            (500, echo, "token request failed"),
+            (200, "{\"access_token\":\"leaked-token\"}", "not parseable"),
+        ]
+        for (status, reply, why) in cases {
+            let login = finish(callback_line("code=$CODE&state=$STATE"), "", status, reply)?
+            assert login.forms.len() == 1
+            assert_refused(login, why)
+        }
+    }
+}
+
+test "P-4.3 a login that cannot be saved returns no tokens and says so" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("codex-video-login")?
+        defer dir.close()?
+        std.sys.Fs.make_dir_all(chatgpt_path(dir.path()))?
+        let login = finish_in(dir.path(), callback_line("code=$CODE&state=$STATE"), "", 200, token_reply())?
+        assert login.forms.len() == 1
+        assert login.tokens.is_none()
+        assert login.note.contains("could not be saved")
+        for secret in [CODE, STATE, VERIFIER, access_token(), "new-refresh"] {
+            assert !login.note.contains(secret)
+        }
+    }
+}
+
+test "P-4.3 a save that fails after replacing the token file still returns the tokens" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("codex-video-login")?
+        defer dir.close()?
+        std.sys.Fs.write(chatgpt_path(dir.path()), std.bytes.of_str(STORED))?
+        set_mode("300", dir.path())?
+        let ran = try finish_in(dir.path(), callback_line("code=$CODE&state=$STATE"), "", 200, token_reply())
+        set_mode("700", dir.path())?
+        let login = ran?
+        assert_saved(login, CODE)?
+        assert login.note == "chatgpt tokens saved"
+    }
+}
+
+test "P-4.5 a successful login leaves chatgpt.json with mode 0600" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("codex-video-login")?
+        defer dir.close()?
+        let login = finish_in(dir.path(), callback_line("code=$CODE&state=$STATE"), "", 200, token_reply())?
+        assert login.tokens.is_some()
+        assert std.sys.Fs.lstat(chatgpt_path(dir.path()))?.mode & 0o777 == 0o600
+    }
+}
+
+test "P-4.6 the listener request line is cut to its target before it is read" {
+    provide { std.sys.Host } {
+        for query in ["code=c&scope=x&state=$STATE", "state=$STATE&scope=x&code=c"] {
+            let login = finish(callback_line(query), "", 200, token_reply())?
+            assert_saved(login, "c")?
+        }
+    }
+}
+
+test "P-4.7 a pasted URL with the right state is exchanged when the listener line has no code" {
+    provide { std.sys.Host } {
+        let login = finish(NO_CODE_LINE, pasted_url("code=pasted-code&state=$STATE"), 200, token_reply())?
+        assert_saved(login, "pasted-code")?
+    }
+}
+
+test "P-4.7 a pasted URL with a bad state or no code sends no request" {
+    provide { std.sys.Host } {
+        let cases: [(str, str)] = [
+            ("code=$CODE&state=$FORGED", "state"),
+            ("code=$CODE", "state"),
+            ("state=$STATE", "no code"),
+        ]
+        for (query, why) in cases {
+            let login = finish(NO_CODE_LINE, pasted_url(query), 200, token_reply())?
+            assert login.forms.len() == 0
+            assert_refused(login, why)
+        }
+    }
+}
+
+test "a refused refresh that repeats the refresh token keeps token and reply text out of the reason" {
+    let reply = "reply-text synthetic-refresh"
+    let route = http.StubRoute.text(http.Method.Post, http.StubMatch.Url { url: CODEX_TOKEN_URL }, 500, reply)
+    let config = http.ClientStubConfig.with_route(http.ClientStubConfig.empty(), route)
+    let tokens = ChatgptTokens {
+        access_token: "synthetic-access",
+        refresh_token: "synthetic-refresh",
+        account_id: "synthetic-account",
+        expires_at: 1,
+    }
+    provide { http.Client.Stub(config) } {
+        match refresh_chatgpt(tokens) {
+            .Err(RefreshErr.Failed(reason)) => {
+                assert reason == "the token endpoint answered with status 500"
+            }
+            _ => {
+                assert false
+            }
+        }
+    }
+}

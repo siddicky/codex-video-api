@@ -1,0 +1,60 @@
+namespace codex_video_api
+
+pub enum TokState {
+    ChatgptTok(ChatgptTokens)
+    NeedsLogin(str)
+}
+
+pub fn now_ms() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now() / 1_000_000
+}
+
+/// Loads the ChatGPT tokens and refreshes them when inside the margin. A
+/// failed refresh with `invalid_grant` yields NeedsLogin with the command.
+pub fn ensure_fresh_chatgpt(data_dir: str) -> TokState needs { std.sys.Fs, std.sys.Clock, http.Client, std.sys.Stdio } fails { std.sys.IoError } {
+    let loaded = load_chatgpt(data_dir)
+    let tokens = match loaded {
+        .Some(t) => t
+        .None => return TokState.NeedsLogin(LOGIN_COMMAND)
+    }
+    let exp = if tokens.expires_at > 0 {
+        tokens.expires_at
+    } else {
+        jwt_claims(tokens.access_token).exp_ms
+    }
+    if !needs_refresh(exp, now_ms(), 48 * 60 * 60 * 1000) {
+        return TokState.ChatgptTok(tokens)
+    }
+    let old_refresh = tokens.refresh_token.clone()
+    let old_account = tokens.account_id.clone()
+    let kept = tokens.clone()
+    match refresh_chatgpt(tokens) {
+        .Ok(reply) => {
+            let access = reply.access_token.clone()
+            let fresh = reply.refresh_token.clone()
+            let account = if old_account.len() > 0 {
+                old_account
+            } else {
+                jwt_claims(access).account_id
+            }
+            let next = ChatgptTokens {
+                access_token: access,
+                refresh_token: if fresh.len() > 0 {
+                    fresh
+                } else {
+                    old_refresh
+                },
+                account_id: account,
+                expires_at: now_ms() + reply.expires_in * 1000,
+            }
+            let state = TokState.ChatgptTok(next.clone())
+            save_chatgpt(next, data_dir)?
+            state
+        }
+        .Err(RefreshErr.InvalidGrant) => TokState.NeedsLogin(LOGIN_COMMAND)
+        .Err(RefreshErr.Failed(reason)) => {
+            std.sys.Stdio.eprintln("chatgpt refresh failed: $reason")
+            TokState.ChatgptTok(kept)
+        }
+    }
+}

@@ -1,0 +1,209 @@
+namespace codex_video_api
+
+test "video: body without videos is returned unchanged" {
+    provide { std.sys.Host } {
+        let root = std.r#test.TempDir.with_prefix("video-expand-test")?
+        defer {
+            root.close_quiet()
+        }
+        let body = std.bytes.of_str("{\"input\":[{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"hi\"}]}]}")
+        let out = expand_video_inputs(body, root.path())?
+        assert out.len() == body.len()
+    }
+}
+
+test "video: a clip whose duration has a fraction expands to 2 frames per second" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("video-expand-test")?
+        defer {
+            dir.close_quiet()
+        }
+        let body = video_body(clip_in(dir.path())?)
+        let out: Vec<u8> = expand_video_inputs(body, dir.path())?
+        let text = std.text.from_utf8(out)?
+        // 2.5 s at 2 fps is 5 frames.
+        assert count_occurrences(text, "input_image") == 5
+        assert count_occurrences(text, "input_file") == 0
+    }
+}
+
+test "P-6.1 video: a failed expansion works inside the root and leaves it empty" {
+    provide { std.sys.Host } {
+        let root = std.r#test.TempDir.with_prefix("video-expand-test")?
+        defer {
+            root.close_quiet()
+        }
+        let message = expansion_error(video_body(three_zero_bytes()), root.path())
+        let parts = message.split("ffmpeg failed: ")
+        assert parts.len() == 2
+        assert parts.get(1)?.contains("${root.path()}/codex-video-")
+        assert entry_count(root.path())? == 0
+    }
+}
+
+test "P-6.2 video: a successful expansion works inside the root and leaves it empty" {
+    provide { std.sys.Host } {
+        let made = std.r#test.TempDir.with_prefix("video-expand-test")?
+        defer {
+            made.close_quiet()
+        }
+        let root = std.r#test.TempDir.with_prefix("video-expand-test")?
+        defer {
+            root.close_quiet()
+        }
+        let body = video_body(clip_in(made.path())?)
+        let out: Vec<u8> = expand_video_inputs(body, root.path())?
+        assert count_occurrences(std.text.from_utf8(out)?, "input_image") == 5
+        assert entry_count(root.path())? == 0
+
+        let file = made.join("not-a-folder")?
+        std.sys.write_text(file, "x")?
+        assert expansion_error(body, file).contains("could not create a temp dir")
+    }
+}
+
+test "P-6.3 video: a neighbour folder survives a failed and a successful expansion" {
+    provide { std.sys.Host } {
+        let made = std.r#test.TempDir.with_prefix("video-expand-test")?
+        defer {
+            made.close_quiet()
+        }
+        let root = std.r#test.TempDir.with_prefix("video-expand-test")?
+        defer {
+            root.close_quiet()
+        }
+        let neighbour = root.join("codex-video-other")?
+        std.sys.Fs.create_dir(neighbour)?
+        let kept = std.path.join(neighbour, "kept")
+        std.sys.write_text(kept, "x")?
+
+        assert expansion_error(video_body(three_zero_bytes()), root.path()).contains("ffmpeg failed: ")
+        assert std.sys.Fs.exists(kept)?
+
+        let out: Vec<u8> = expand_video_inputs(video_body(clip_in(made.path())?), root.path())?
+        assert count_occurrences(std.text.from_utf8(out)?, "input_image") == 5
+        assert std.sys.Fs.exists(kept)?
+    }
+}
+
+test "P-6.4 video: a failure after each operation leaves the root empty" {
+    provide { std.sys.Host } {
+        let made = std.r#test.TempDir.with_prefix("video-expand-test")?
+        defer {
+            made.close_quiet()
+        }
+        let root = std.r#test.TempDir.with_prefix("video-expand-test")?
+        defer {
+            root.close_quiet()
+        }
+        let clip = clip_in(made.path())?
+        let injected: u64 = 0
+        for step in 1..=5 {
+            let outcome: Result<u64, VideoError> = try with_video_dir<u64, VideoError>(root.path()) { dir => fail_after(step, dir, root.path(), clip)? }
+            match outcome {
+                .Err(VideoError.Failed(message)) => {
+                    assert message == "injected failure"
+                    injected += 1
+                }
+                .Ok(_) => ()
+            }
+            assert entry_count(root.path())? == 0
+        }
+        assert injected == 5
+
+        let out: Vec<u8> = expand_video_inputs(video_body(clip), root.path())?
+        assert count_occurrences(std.text.from_utf8(out)?, "input_image") == 5
+        assert entry_count(root.path())? == 0
+    }
+}
+
+priv fn fail_after(step: u64, dir: str, root: str, clip: Vec<u8>) -> u64 needs { std.sys.Fs, std.sys.Process } fails { VideoError } {
+    try {
+        run_then_fail(step, dir, root, clip)?
+    } catch {
+        std.sys.IoError { .. } | NotFound { .. } => fail VideoError.Failed("an operation failed")
+        _ => ?
+    }
+}
+
+priv fn run_then_fail(step: u64, dir: str, root: str, clip: Vec<u8>) -> u64 needs { std.sys.Fs, std.sys.Process } fails { VideoError, std.sys.IoError, NotFound } {
+    let input = std.path.join(dir, "in.mp4")
+    std.sys.Fs.write(input, clip)?
+    if step == 1 {
+        inject(dir, root)?
+    }
+    if probe_duration_ms(input) != 2_500 {
+        fail VideoError.Failed("the probe did not read the clip")
+    }
+    if step == 2 {
+        inject(dir, root)?
+    }
+    extract_frames(input, dir, 2_000)?
+    if step == 3 {
+        inject(dir, root)?
+    }
+    let names = sorted_png_names(dir)?
+    if step == 4 {
+        inject(dir, root)?
+    }
+    let png: Vec<u8> = std.sys.Fs.read(std.path.join(dir, names.get(0)?))?
+    if step == 5 {
+        inject(dir, root)?
+    }
+    png.len()
+}
+
+priv fn inject(dir: str, root: str) needs { std.sys.Fs } fails { VideoError, std.sys.IoError, NotFound } {
+    if !std.sys.Fs.exists(dir)? || std.path.parent(dir)? != root {
+        fail VideoError.Failed("the folder is not a child of the root")
+    }
+    fail VideoError.Failed("injected failure")
+}
+
+priv fn clip_in(dir: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { VideoError, std.sys.IoError } {
+    let src = std.path.join(dir, "clip.mp4")
+    // ffprobe reports 2.500000 for this clip, a duration with a fraction.
+    let made = run_sh("ffmpeg -y -loglevel error -f lavfi -i testsrc=duration=2.5:size=64x64:rate=30 -pix_fmt yuv420p '${src}'")?
+    match made.status {
+        .Code { code: 0 } => ()
+        _ => fail VideoError.Failed("ffmpeg could not make the test clip")
+    }
+    std.sys.Fs.read(src)?
+}
+
+priv fn three_zero_bytes() -> Vec<u8> {
+    [0u8, 0, 0].to_vec()
+}
+
+priv fn video_body(video: Vec<u8>) -> Vec<u8> {
+    let b64 = std.enc.base64_str(video, std.enc.Base64.Standard)
+    let body = std.bytes.Bytes.with_capacity(b64.len() + 200)
+    body.push_str("{\"model\":\"m\",\"input\":[{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_file\",\"file_data\":\"data:video/mp4;base64,")
+    body.push_str(b64)
+    body.push_str("\"}]}]}")
+    body.into_vec()
+}
+
+priv fn expansion_error(body: Vec<u8>, root: str) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Process } {
+    let outcome: Result<Vec<u8>, VideoError> = try expand_video_inputs(body, root)
+    match outcome {
+        .Err(VideoError.Failed(message)) => message
+        .Ok(_) => "the expansion succeeded"
+    }
+}
+
+priv fn entry_count(dir: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.list(dir)?.len()
+}
+
+priv fn count_occurrences(text: str, needle: str) -> u64 {
+    let i: u64 = 0
+    let n: u64 = 0
+    while i + needle.len() <= text.len() {
+        if text[i..i + needle.len()] == needle {
+            n += 1
+        }
+        i += 1
+    }
+    n
+}

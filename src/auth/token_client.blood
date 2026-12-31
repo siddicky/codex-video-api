@@ -1,0 +1,65 @@
+namespace codex_video_api
+
+pub const CODEX_CLIENT_ID: str = "app_EMoamEEZ73f0CkXaXp7hrann"
+pub const CODEX_TOKEN_URL: str = "https://auth.openai.com/oauth/token"
+
+/// Tokens returned by one token-endpoint exchange (`expires_in` is
+/// seconds).
+@derive(std.Json)
+pub struct TokenReply {
+    pub access_token: str
+    pub refresh_token: str
+    pub expires_in: u64
+}
+
+@derive(std.Show)
+pub enum RefreshErr {
+    InvalidGrant,
+    Failed(str),
+}
+
+fn execute(req: http.ClientRequest) -> Result<TokenReply, RefreshErr> needs { http.Client } {
+    let res = match try http.Client.execute(req) {
+        .Ok(res) => res
+        .Err(_) => return .Err(RefreshErr.Failed("the call to the token endpoint failed"))
+    }
+    let text = res.body.to_str() ?? ""
+    if res.status == 200 {
+        match try std.json.decode<TokenReply>(text) {
+            .Ok(t) => .Ok(t)
+            .Err(_) => .Err(RefreshErr.Failed("token reply not parseable"))
+        }
+    } else {
+        if text.contains("invalid_grant") {
+            .Err(RefreshErr.InvalidGrant)
+        } else {
+            .Err(RefreshErr.Failed("the token endpoint answered with status ${res.status}"))
+        }
+    }
+}
+
+pub fn refresh_chatgpt(tokens: ChatgptTokens) -> Result<TokenReply, RefreshErr> needs { http.Client } {
+    let body = std.bytes.of_str("grant_type=refresh_token&client_id=$CODEX_CLIENT_ID&refresh_token=${tokens.refresh_token}")
+    let h = http.ClientHeaders.new()
+    let _ = try h.set("content-type", "application/x-www-form-urlencoded")
+    let req = http.ClientRequest {
+        method: http.Method.Post,
+        url: CODEX_TOKEN_URL,
+        headers: h,
+        body: http.ClientBody.Bytes { data: body },
+    }
+    execute(req)
+}
+
+fn exchange_chatgpt(code: str, verifier: str) -> Result<TokenReply, RefreshErr> needs { http.Client } {
+    let body = std.bytes.of_str("grant_type=authorization_code&code=$code&client_id=$CODEX_CLIENT_ID&redirect_uri=$CODEX_REDIRECT&code_verifier=$verifier")
+    let h = http.ClientHeaders.new()
+    let _ = try h.set("content-type", "application/x-www-form-urlencoded")
+    let req = http.ClientRequest {
+        method: http.Method.Post,
+        url: CODEX_TOKEN_URL,
+        headers: h,
+        body: http.ClientBody.Bytes { data: body },
+    }
+    execute(req)
+}

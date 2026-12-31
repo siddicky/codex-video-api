@@ -1,0 +1,154 @@
+namespace codex_video_api
+
+pub const CODEX_REDIRECT: str = "http://localhost:1455/auth/callback"
+
+fn prompt_paste() -> str needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.eprintln("Or paste the redirect URL here:")
+    let buf = std.bytes.Bytes.new()
+    std.sys.Stdio.read_in(mut buf)?
+    strip_prompt_noise(buf.to_str() ?? "")
+}
+
+fn strip_prompt_noise(line: str) -> str {
+    let at = match try line.find("http") {
+        .Ok(i) => i
+        .Err(_) => return ""
+    }
+    let rest = line[at..]
+    let end: u64 = rest.len()
+    let i: u64 = 0
+    while i < end {
+        if rest.byte(i) == 10 || rest.byte(i) == 13 {
+            end = i
+            i = rest.len()
+        } else {
+            i += 1
+        }
+    }
+    let out = std.bytes.Bytes.with_capacity(end)
+    out.push_str(rest[0..end])
+    out.to_str() ?? ""
+}
+
+@derive(Copy, Show)
+pub enum RedirectErr {
+    NoCode,
+    StateMismatch,
+}
+
+/// The target of an HTTP request line: the text between its method and its
+/// protocol version.
+pub fn request_target(line: str) -> str {
+    let from: u64 = 0
+    while from < line.len() && line.byte(from) != ' ' {
+        from += 1
+    }
+    if from == line.len() {
+        return ""
+    }
+    from += 1
+    let to = from
+    while to < line.len() && line.byte(to) != ' ' && line.byte(to) != '\r' && line.byte(to) != '\n' {
+        to += 1
+    }
+    line[from..to].clone()
+}
+
+fn ends_query(byte: u8) -> bool {
+    byte == '#' || byte == ' ' || byte == '\r' || byte == '\n'
+}
+
+fn query_of(url: str) -> str {
+    let from: u64 = 0
+    while from < url.len() && url.byte(from) != '?' && !ends_query(url.byte(from)) {
+        from += 1
+    }
+    let to = from
+    while to < url.len() && !ends_query(url.byte(to)) {
+        to += 1
+    }
+    url[from..to].clone()
+}
+
+/// The query value of the parameter named exactly `name`, empty when absent.
+/// The query starts at the first `?` and ends at the first `#`, space, CR or LF.
+pub fn query_value(url: str, name: str) -> str {
+    let query = query_of(url)
+    let want = "$name="
+    let i: u64 = 0
+    while i < query.len() {
+        if (i == 0 || query.byte(i) == '&') && query[i + 1..].starts_with(want) {
+            let from = i + 1 + want.len()
+            let to = from
+            while to < query.len() && query.byte(to) != '&' {
+                to += 1
+            }
+            return query[from..to].clone()
+        }
+        i += 1
+    }
+    ""
+}
+
+/// The authorization code of a redirect URL whose `state` is `expected_state`.
+pub fn redirect_code(url: str, expected_state: str) -> str fails { RedirectErr } {
+    let state = query_value(url, "state")
+    if state.is_empty() || state != expected_state {
+        fail RedirectErr.StateMismatch
+    }
+    let code = query_value(url, "code")
+    if code.is_empty() {
+        fail RedirectErr.NoCode
+    }
+    code
+}
+
+fn read_request(conn: std.os.Fd) -> Result<std.bytes.Bytes, std.sys.IoError> needs { std.sys.Net } {
+    let buf = std.bytes.Bytes.with_capacity(4096)
+    let done = false
+    while !done {
+        match try std.sys.Net.recv_upto(conn, mut buf, 4096) {
+            .Ok(0) => done = true
+            .Ok(_) => {
+                let text = buf.to_str() ?? ""
+                if text.contains("\r\n\r\n") {
+                    done = true
+                }
+            }
+            .Err(_) => return .Err(std.sys.IoError { kind: std.sys.IoKind.UnexpectedEof, path: "" })
+        }
+    }
+    .Ok(buf)
+}
+
+fn wait_for_redirect(port: u16) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let addr = std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }
+    let listener = std.sys.Net.listen(addr, std.sys.ListenOptions {})?
+    let conn = match try std.sys.Net.accept(listener) {
+        .Ok(c) => c
+        .Err(e) => {
+            std.sys.Net.close(move listener)?
+            fail e
+        }
+    }
+    let outcome = read_request(conn)
+    let _ = try std.sys.Net.send(conn, std.bytes.of_str("HTTP/1.1 200 OK\r\ncontent-type: text/html\r\n\r\nLogin complete; return to the terminal."))
+    let _ = try std.sys.Net.close(move conn)
+    std.sys.Net.close(move listener)?
+    let buf = outcome?
+    first_line(buf)
+}
+
+/// The first request line of one loopback HTTP request (e.g.
+/// `GET /auth/callback?code=..&state=.. HTTP/1.1`).
+fn first_line(buf: std.bytes.Bytes) -> str {
+    let view: [u8] = buf
+    let i: u64 = 0
+    while i < view.len {
+        if view[i] == 10 {
+            return view[0..i].to_str() ?? ""
+        }
+        i += 1
+    }
+    view.to_str() ?? ""
+}

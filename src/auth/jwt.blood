@@ -1,0 +1,109 @@
+namespace codex_video_api
+
+pub struct JwtClaims {
+    /// The `exp` claim in unix ms; 0 when unreadable.
+    pub exp_ms: u64
+    /// `chatgpt_account_id` from the OpenAI auth claim; empty when absent.
+    pub account_id: str
+}
+
+pub fn b64url_decode(text: [u8]) -> Vec<u8> {
+    std.enc.base64_decode_vec_with(text, std.enc.Base64.UrlNoPad, .Lenient) ?? Vec.new()
+}
+
+/// Reads the claims of a JWT access token without verifying its signature.
+pub fn jwt_claims(access: str) -> JwtClaims {
+    let exp_ms: u64 = 0
+    let account_id: str = ""
+    let first = match try access.find(".") {
+        .Ok(i) => i
+        .Err(_) => return JwtClaims { exp_ms, account_id }
+    }
+    let rest = access[first + 1..]
+    let second = match try rest.find(".") {
+        .Ok(i) => i
+        .Err(_) => return JwtClaims { exp_ms, account_id }
+    }
+    let payload = b64url_decode(rest[0..second])
+    let p = std.json.Pull.new(payload)
+    let kind = match try p.peek_kind() {
+        .Ok(k) => k
+        .Err(_) => return JwtClaims { exp_ms, account_id }
+    }
+    if kind != .Object {
+        return JwtClaims { exp_ms, account_id }
+    }
+    let _ = try p.enter_object()
+    let exp_seen = false
+    let account_seen = false
+    let more = true
+    while more {
+        match try p.next_field_key() {
+            .Ok(.Some(raw_key)) => {
+                let is_exp = std.json.key_eq(raw_key, "exp")
+                let is_auth = std.json.key_eq(raw_key, "https://api.openai.com/auth")
+                match try p.read_raw() {
+                    .Ok(raw) => {
+                        if is_exp && !exp_seen {
+                            exp_seen = true
+                            exp_ms = unix_ms(raw.to_str() ?? "")
+                        }
+                        if is_auth && !account_seen {
+                            match account_id_in(raw) {
+                                .Some(id) => {
+                                    account_seen = true
+                                    account_id = id
+                                }
+                                .None => ()
+                            }
+                        }
+                    }
+                    .Err(_) => more = false
+                }
+            }
+            _ => more = false
+        }
+    }
+    JwtClaims { exp_ms, account_id }
+}
+
+fn unix_ms(seconds: str) -> u64 {
+    let parsed: Option<u64> = try std.num.parse_u64(seconds)
+    match parsed {
+        .Some(n) => if n <= std.u64.MAX / 1000 {
+            n * 1000
+        } else {
+            0
+        }
+        .None => 0
+    }
+}
+
+fn account_id_in(auth: [u8]) -> Option<str> {
+    let q = std.json.Pull.new(auth)
+    let _ = try q.enter_object()
+    let more = true
+    while more {
+        match try q.next_field_key() {
+            .Ok(.Some(raw_key)) => {
+                let is_account = std.json.key_eq(raw_key, "chatgpt_account_id")
+                let value = match try q.read_raw() {
+                    .Ok(v) => v
+                    .Err(_) => return .Some("")
+                }
+                if is_account {
+                    let text = value.to_str() ?? ""
+                    let n = text.len()
+                    if n < 2 {
+                        return .Some("")
+                    }
+                    let out = std.bytes.Bytes.with_capacity(n - 2)
+                    out.push_str(text[1..n - 1])
+                    return .Some(out.to_str() ?? "")
+                }
+            }
+            _ => more = false
+        }
+    }
+    .None
+}

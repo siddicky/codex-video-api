@@ -1,0 +1,21 @@
+namespace codex_video_api
+
+test "error bodies carry the OpenAI shape" {
+    let o = openai_error_body("bad key")
+    assert o.to_str()? == "{\"error\":{\"message\":\"bad key\",\"type\":\"invalid_request_error\",\"code\":null}}"
+    let esc = openai_error_body("he said \"hi\"")
+    assert esc.to_str()?.contains("\\\"hi\\\"")
+}
+
+test "an error body loses the access token and keeps every other byte" {
+    let body = std.bytes.Bytes.with_capacity(64)
+    body.push_str("{\"a\":\"synthetic-access\",")
+    body.push_byte(255)
+    body.push_str("synthetic-accesssynthetic-acces")
+    let want = std.bytes.Bytes.with_capacity(64)
+    want.push_str("{\"a\":\"[redacted]\",")
+    want.push_byte(255)
+    want.push_str("[redacted]synthetic-acces")
+    let got = redact(body.view_of(), "synthetic-access")
+    assert got == want.into_vec()
+}

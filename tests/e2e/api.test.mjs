@@ -39,7 +39,8 @@ async function call(server, path, { headers = {}, body } = {}) {
     body,
     signal: AbortSignal.timeout(30_000),
   })
-  return { status: response.status, json: await response.json() }
+  const text = await response.text()
+  return { status: response.status, json: JSON.parse(text), text }
 }
 
 function apiKey(dataDir) {
@@ -127,6 +128,56 @@ test('P-2.3 an existing key and login are served and left as they were', async (
 test('P-2.4 a new api_key file has mode 0600', async () => {
   await withServer({}, async (server) => {
     assert.equal(statSync(join(server.dataDir, 'api_key')).mode & 0o777, 0o600)
+  })
+})
+
+test('P-2.5 server output and error replies never carry the API key or a token', async () => {
+  await withTempDir(async (loggedInDir) => {
+    await withTempDir(async (loggedOutDir) => {
+      const { key, files } = writeOldLogin(loggedInDir)
+      const { access_token, refresh_token } = JSON.parse(files['chatgpt.json'])
+      writeFileSync(join(loggedOutDir, 'api_key'), files.api_key)
+      const secrets = { key, access_token, refresh_token }
+      const withKey = { 'x-api-key': key }
+      const wrongKey = { 'x-api-key': 'nope' }
+
+      async function assertNoLeak(label, dataDir, requests) {
+        const captured = []
+        let server
+        await withServer({ dataDir }, async (started) => {
+          server = started
+          for (const [name, status, path, options] of requests) {
+            const place = `reply to ${name}`
+            const reply = await call(server, path, options)
+            assert.equal(reply.status, status, `${label}: ${place}`)
+            captured.push([place, reply.text])
+            if (path === '/health' && dataDir === loggedInDir) {
+              assert.ok(reply.json.chatgpt.expires_in_s > 0, 'the saved login was not loaded')
+            }
+          }
+        })
+        captured.push(['stdout', server.stdout], ['stderr', server.stderr])
+        for (const [secretName, secret] of Object.entries(secrets)) {
+          assert.ok(secret, `no ${secretName} to scan for`)
+          for (const [place, text] of captured) {
+            assert.ok(!text.includes(secret), `${label}: ${place} contains the ${secretName}`)
+          }
+        }
+      }
+
+      await assertNoLeak('server with a login', loggedInDir, [
+        ['health', 200, '/health'],
+        ['an unknown route', 404, '/nope', { headers: withKey }],
+        ['models with no key', 401, '/v1/models'],
+        ['models with a wrong key', 401, '/v1/models', { headers: wrongKey }],
+      ])
+      await assertNoLeak('server without a login', loggedOutDir, [
+        ['responses with no key', 401, '/v1/responses', { body: TEXT_BODY }],
+        ['responses with a wrong key', 401, '/v1/responses', { headers: wrongKey, body: TEXT_BODY }],
+        ['a malformed body', 400, '/v1/responses', { headers: withKey, body: '{broken' }],
+        ['a text request without a login', 503, '/v1/responses', { headers: withKey, body: TEXT_BODY }],
+      ])
+    })
   })
 })
 

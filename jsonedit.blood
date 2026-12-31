@@ -3,6 +3,7 @@ namespace codex_video_api
 /// Byte-level edits of top-level JSON object members. The rest of the body is
 /// forwarded exactly as the client sent it, so nothing but the edited member
 /// moves and client prompt-cache breakpoints keep their bytes.
+@derive(Copy)
 pub struct MemberSpan {
     start: u64
     end: u64
@@ -16,7 +17,7 @@ pub struct MemberSpan {
 
 fn skip_ws(body: [u8], from: u64) -> u64 {
     let at: u64 = from
-    while at < body.len && (body[at] == 32 || body[at] == 9 || body[at] == 10 || body[at] == 13) {
+    while at < body.len && is_ws(body[at]) {
         at += 1
     }
     at
@@ -43,9 +44,8 @@ fn member_span(body: [u8], key: str) -> Option<MemberSpan> fails { std.json.Bad 
         match p.next_field_key()? {
             .Some(raw_key) => {
                 let matched = std.json.key_eq(raw_key, key)
-                let raw = p.read_raw()?
+                let _raw = p.read_raw()?
                 let value_end = p.offset()
-                let value_start = value_end - raw.len
                 if matched {
                     let after = skip_ws(body, value_end)
                     let end = value_end
@@ -118,135 +118,6 @@ pub fn remove_member(body: [u8], key: str) -> Vec<u8> fails { std.json.Bad } {
     }
 }
 
-/// The raw JSON bytes of the top-level `system` member, or empty when absent.
-pub fn system_raw(body: [u8]) -> Vec<u8> fails { std.json.Bad } {
-    let p = std.json.Pull.new(body)
-    if p.peek_kind()? != .Object { return Vec.new() }
-    p.enter_object()?
-    let more = true
-    while more {
-        match p.next_field_key()? {
-            .Some(raw_key) => {
-                let is_system = std.json.key_eq(raw_key, "system")
-                let raw = p.read_raw()?
-                if is_system {
-                    return raw.to_vec()
-                }
-            }
-            .None => more = false
-        }
-    }
-    Vec.new()
-}
-
-/// The text of the first user message: a string content, or the text blocks of
-/// an array content joined. Empty on any other shape.
-pub fn first_user_text(body: [u8]) -> str fails { std.json.Bad } {
-    let p = std.json.Pull.new(body)
-    if p.peek_kind()? != .Object { return "" }
-    p.enter_object()?
-    let more = true
-    while more {
-        match p.next_field_key()? {
-            .Some(raw_key) => {
-                let is_messages = std.json.key_eq(raw_key, "messages")
-                let raw = p.read_raw()?
-                if is_messages {
-                    return first_user_text_in(body, p.offset() - raw.len)?
-                }
-            }
-            .None => more = false
-        }
-    }
-    ""
-}
-
-/// Scans the messages array starting at `at` (the first byte after its opening
-/// bracket) for the first user message's text.
-fn first_user_text_in(body: [u8], at: u64) -> str fails { std.json.Bad } {
-    let p = std.json.Pull.new(body[at..])
-    if p.peek_kind()? != .Array { return "" }
-    p.enter_array()?
-    let more = true
-    while more {
-        match p.next_elem_kind()? {
-            .Some(kind) => {
-                if kind == .Object {
-                    let item_start = at + p.offset()
-                    let text = user_text_in_item(body, item_start)?
-                    if text != "" {
-                        return text
-                    }
-                    let _ = p.read_raw()?
-                } else {
-                    let _ = p.read_raw()?
-                }
-            }
-            .None => more = false
-        }
-    }
-    ""
-}
-
-/// The text content of the message object starting at `at` (just past `{`)
-/// when its role is `user`, else empty.
-fn user_text_in_item(body: [u8], at: u64) -> str fails { std.json.Bad } {
-    let p = std.json.Pull.new(body[at..])
-    if p.peek_kind()? != .Object { return "" }
-    p.enter_object()?
-    let role = ""
-    let content_at: u64 = 0
-    let has_content = false
-    let more = true
-    while more {
-        match p.next_field_key()? {
-            .Some(raw_key) => {
-                let is_role = std.json.key_eq(raw_key, "role")
-                let is_content = std.json.key_eq(raw_key, "content")
-                let raw = p.read_raw()?
-                let value_at = at + p.offset() - raw.len
-                if is_role {
-                    role = str_value_at(body, value_at)?
-                } else if is_content {
-                    content_at = value_at
-                    has_content = true
-                }
-            }
-            .None => more = false
-        }
-    }
-    if role != "user" || !has_content {
-        return ""
-    }
-    let cp = std.json.Pull.new(body[content_at..])
-    match cp.peek_kind()? {
-        .Str => cp.read_str()?
-        .Array => {
-            let joined = ""
-            cp.enter_array()?
-            let blocks = true
-            while blocks {
-                match cp.next_elem_kind()? {
-                    .Some(kind) => {
-                        if kind == .Object {
-                            let block_start = content_at + cp.offset()
-                            joined.push(text_of_block(body, block_start)?)
-                            let _ = cp.read_raw()?
-                        } else {
-                            let _ = cp.read_raw()?
-                        }
-                    }
-                    .None => blocks = false
-                }
-            }
-            joined
-        }
-        _ => ""
-    }
-}
-
-/// The `text` value of a content block object starting at `at` (just past `{}`)
-/// whose `type` is `text`, else empty.
 /// The decoded string of a JSON string value starting at `at`, else empty.
 fn str_value_at(body: [u8], at: u64) -> str fails { std.json.Bad } {
     let p = std.json.Pull.new(body[at..])
@@ -254,32 +125,3 @@ fn str_value_at(body: [u8], at: u64) -> str fails { std.json.Bad } {
     p.read_str()?
 }
 
-fn text_of_block(body: [u8], at: u64) -> str fails { std.json.Bad } {
-    let p = std.json.Pull.new(body[at..])
-    if p.peek_kind()? != .Object { return "" }
-    p.enter_object()?
-    let kind = ""
-    let text = ""
-    let more = true
-    while more {
-        match p.next_field_key()? {
-            .Some(raw_key) => {
-                let is_type = std.json.key_eq(raw_key, "type")
-                let is_text = std.json.key_eq(raw_key, "text")
-                let raw = p.read_raw()?
-                let value_at = at + p.offset() - raw.len
-                if is_type {
-                    kind = str_value_at(body, value_at)?
-                } else if is_text {
-                    text = str_value_at(body, value_at)?
-                }
-            }
-            .None => more = false
-        }
-    }
-    if kind == "text" {
-        text
-    } else {
-        ""
-    }
-}

@@ -31,6 +31,8 @@ Send a video to `POST /v1/responses` with your ChatGPT OAuth token, and the mode
 | `GET` | `/v1/models` | Lists `gpt-6.2-sol`, `gpt-6.3-astra` and `gpt-6-luna`. |
 | `GET` | `/health` | `{"status":"ok","chatgpt":{"expires_in_s":...}}` |
 
+Concurrent video requests are safe. Each one extracts its frames in its own temp directory.
+
 There is no `/v1/chat/completions` and no `/v1/messages`.
 
 ## Requirements

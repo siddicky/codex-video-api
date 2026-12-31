@@ -34,19 +34,3 @@ test "remove_member keeps commas balanced in every position" {
     assert remove_member(std.bytes.of_str(r#"{"a":1}"#), "zz")?.to_str()? == r#"{"a":1}"#
 }
 
-test "system_raw returns the raw member" {
-    let body = std.bytes.of_str(r#"{"system":"plain","messages":[]}"#)
-    assert system_raw(body)?.to_str()? == r#""plain""#
-    let arr = std.bytes.of_str(r#"{"system":[{"a":1},{"b":2}]}"#)
-    assert system_raw(arr)?.to_str()? == r#"[{"a":1},{"b":2}]"#
-    assert system_raw(std.bytes.of_str(r#"{"other":1}"#))?.is_empty()
-}
-
-test "first_user_text reads string and array contents" {
-    assert first_user_text(std.bytes.of_str(r#"{"messages":[{"role":"user","content":"hello there"}]}"#))? == "hello there"
-    assert first_user_text(std.bytes.of_str(
-        r#"{"messages":[{"role":"assistant","content":"earlier"},{"role":"user","content":[{"type":"text","text":"part1"},{"type":"image"},{"type":"text","text":"part2"}]}]}"#,
-    ))? == "part1part2"
-    assert first_user_text(std.bytes.of_str(r#"{"messages":[{"role":"user","content":123}]}"#))? == ""
-    assert first_user_text(std.bytes.of_str("{}"))? == ""
-}

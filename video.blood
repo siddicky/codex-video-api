@@ -152,7 +152,7 @@ fn video_block_span(body: [u8], at: u64) -> Option<VideoSpan> fails { std.json.B
 
 /// Replaces every video block with its extracted frames. Frames come from one
 /// ffmpeg pass per video; errors name the failing tool with its stderr.
-pub fn expand_video_inputs(body: [u8]) -> Vec<u8> needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { VideoError } {
+pub fn expand_video_inputs(body: [u8]) -> Vec<u8> needs { std.sys.Fs, std.sys.Random, std.sys.Process } fails { VideoError } {
     let spans = match try video_spans(body) {
         .Ok(s) => s
         .Err(_) => fail VideoError.Failed("request body is not valid JSON")
@@ -176,7 +176,7 @@ pub fn expand_video_inputs(body: [u8]) -> Vec<u8> needs { std.sys.Fs, std.sys.Cl
 
 /// One video -> interleaved frame block JSON, mimicking codex CLI's
 /// `<image ...>` wrapping around each data-URL frame.
-fn frame_blocks(body: [u8], span: VideoSpan) -> Vec<u8> needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { VideoError } {
+fn frame_blocks(body: [u8], span: VideoSpan) -> Vec<u8> needs { std.sys.Fs, std.sys.Random, std.sys.Process } fails { VideoError } {
     let marker = ";base64,"
     let pos = match try span.file_data.find(marker) {
         .Ok(p) => p
@@ -191,7 +191,11 @@ fn frame_blocks(body: [u8], span: VideoSpan) -> Vec<u8> needs { std.sys.Fs, std.
     if video.is_empty() {
         fail VideoError.Failed("empty video payload")
     }
-    let dir = "/tmp/codex-video-${std.sys.Clock.now()}"
+    let id = match try uuid_v4() {
+        .Ok(v) => v
+        .Err(_) => fail VideoError.Failed("could not name a temp dir for frames")
+    }
+    let dir = "/tmp/codex-video-${id}"
     let made: Option<()> = try std.sys.Fs.make_dir_all(dir)
     match made {
         .Some(_) => ()
@@ -298,7 +302,7 @@ fn parse_seconds_ms(text: str) -> u64 {
         .Ok(d) => d
         .Err(_) => {
             let whole: Option<u64> = try std.num.parse_u64(t)
-            match whole {
+            return match whole {
                 .Some(v) => v * 1_000
                 .None => 0
             }
@@ -310,12 +314,18 @@ fn parse_seconds_ms(text: str) -> u64 {
         .None => return 0
     }
     let frac = t[dot + 1..]
-    let ms_opt: Option<u64> = try std.num.parse_u64(frac)
+    // ffprobe prints six fraction digits; only the first three are milliseconds.
+    let frac_len: u64 = if frac.len() < 3 {
+        frac.len()
+    } else {
+        3
+    }
+    let ms_opt: Option<u64> = try std.num.parse_u64(frac[0..frac_len])
     let ms = match ms_opt {
         .Some(v) => v
         .None => 0
     }
-    let scale: u64 = match frac.len() {
+    let scale: u64 = match frac_len {
         0 => 1_000
         1 => 100
         2 => 10
@@ -403,4 +413,60 @@ test "video: body without videos is returned unchanged" {
         let out = expand_video_inputs(body)?
         assert out.len() == body.len()
     }
+}
+
+test "video: ffprobe durations with six fraction digits parse to milliseconds" {
+    // ffprobe -of csv=p=0 prints the duration with six fraction digits.
+    assert parse_seconds_ms("6.000000") == 6_000
+    assert parse_seconds_ms("4.800000") == 4_800
+    assert parse_seconds_ms("6.600000") == 6_600
+    assert parse_seconds_ms("14.625000") == 14_625
+    assert parse_seconds_ms("0.041667") == 41
+    assert parse_seconds_ms("\n6.000000\n") == 6_000
+}
+
+test "video: ffprobe durations without a fraction do not trap" {
+    assert parse_seconds_ms("100") == 100_000
+    assert parse_seconds_ms("7.5") == 7_500
+    assert parse_seconds_ms("N/A") == 0
+    assert parse_seconds_ms("") == 0
+}
+
+test "video: a clip whose duration has a fraction expands to 2 frames per second" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("codex-video-test")?
+        defer {
+            dir.close_quiet()
+        }
+        let src = dir.join("clip.mp4")?
+        // 3 s at 30 fps: ffprobe reports 3.000000, and a 2.5 s clip reports 2.500000.
+        let made = run_sh("ffmpeg -y -loglevel error -f lavfi -i testsrc=duration=2.5:size=64x64:rate=30 -pix_fmt yuv420p '${src}'")?
+        match made.status {
+            .Code { code: 0 } => ()
+            _ => fail VideoError.Failed("ffmpeg could not make the test clip")
+        }
+        let clip: Vec<u8> = std.sys.Fs.read(src)?
+        let b64 = std.enc.base64_str(clip, std.enc.Base64.Standard)
+        let body = std.bytes.Bytes.with_capacity(b64.len() + 200)
+        body.push_str("{\"model\":\"m\",\"input\":[{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_file\",\"file_data\":\"data:video/mp4;base64,")
+        body.push_str(b64)
+        body.push_str("\"}]}]}")
+        let out: Vec<u8> = expand_video_inputs(body.into_vec())?
+        let text = std.text.from_utf8(out)?
+        // 2.5 s at 2 fps is 5 frames; before the fix the duration read as 2500 s and gave 1.
+        assert count_occurrences(text, "input_image") == 5
+        assert count_occurrences(text, "input_file") == 0
+    }
+}
+
+priv fn count_occurrences(text: str, needle: str) -> u64 {
+    let i: u64 = 0
+    let n: u64 = 0
+    while i + needle.len() <= text.len() {
+        if text[i..i + needle.len()] == needle {
+            n += 1
+        }
+        i += 1
+    }
+    n
 }

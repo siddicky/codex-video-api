@@ -8,7 +8,7 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const MARKDOWN_FOLDERS = ['docs', '.github', 'scripts', 'src', 'tests']
 const DOCS = ['docs/api.md', 'docs/configuration.md', 'docs/architecture.md']
 const VARIABLE_NAME = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g
-const SSE_AT_THE_END = /"stream": true[^\n]*once the model has finished/
+const SSE_AT_THE_END = /With `"stream": true`[^.\n]*\bis SSE\b[^\n]*only once the model has finished/
 const MIT = `MIT License
 
 Copyright (c) 2026 siddicky
@@ -76,7 +76,10 @@ test('P-11.1 the README covers what, requirements, quick start, a video example 
   const start = fencedBlocks(section('README.md', 'Quick start'))
   assert.ok(start.some((block) => block.includes('./run.sh login') && block.includes('./run.sh serve')))
   const example = fencedBlocks(section('README.md', 'Example'))
-  assert.ok(example.some((block) => block.includes('input_file') && block.includes('/v1/responses')))
+  const post = example.find((block) => block.includes('input_file'))?.split(/\bcurl\b/)[1]
+  assert.ok(post?.includes('/v1/responses'), 'the example does not send input_file to /v1/responses')
+  assert.match(post, /\s(--data(-binary|-raw)?|--json|-d)[\s=]/)
+  assert.doesNotMatch(post, /\s(--get|-[a-zA-Z]*G[a-zA-Z]*|(-X|--request)[\s=]*["']?(?!POST\b)\w+["']?)(?=\s|$)/)
   assertContains(readme, DOCS.map((path) => `](${path})`), 'README.md links')
   for (const path of [...DOCS, 'CONTRIBUTING.md', 'CHANGELOG.md']) {
     assert.ok(read(path).trim().length > 0, `${path} is empty`)
@@ -94,7 +97,7 @@ test('P-11.2 every relative link in the Markdown files resolves', () => {
   let checked = 0
   for (const file of files) {
     const prose = read(file).replace(/^```[\s\S]*?^```/gm, '')
-    for (const [, inline, reference] of prose.matchAll(/\]\(([^)\s]+)[^)]*\)|^\[[^\]]+\]:\s*(\S+)/gm)) {
+    for (const [, inline, reference] of prose.matchAll(/\]\(\s*([^)\s]+)[^)]*\)|^\[[^\]]+\]:\s*(\S+)/gm)) {
       const target = inline ?? reference
       if (/^([a-z][a-z0-9+.-]*:|\/\/|#)/i.test(target)) continue
       checked += 1

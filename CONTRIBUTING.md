@@ -40,7 +40,7 @@ Run one Node test file with `node --test tests/repo/docs.test.mjs`.
 
 ## Smoke check
 
-`make smoke` runs `scripts/smoke.mjs` against a running server. It checks routes and key handling without a model call.
+`make smoke` runs `scripts/smoke.mjs` against a running server. Its route and key checks make no model call.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |

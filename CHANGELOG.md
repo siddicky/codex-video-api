@@ -8,6 +8,8 @@
 - A failed login no longer prints the reply of the token service.
 - `CODEX_VIDEO_HOST` accepts any IPv4 address or `localhost`. Before, every value other than `0.0.0.0` meant 127.0.0.1. Now an invalid value stops `serve` with status 1.
 - An unknown command prints the usage text and exits with status 2. Before, it started the server.
+- `login` and `status` do not need a valid listen address: only `serve` checks `CODEX_VIDEO_HOST`.
+- `help` and an unknown command no longer create an API key.
 - The server's Codex headers win over the same headers from a client.
 - The `user-agent` sent to Codex follows `CODEX_VERSION`.
 - `check.mjs` moved to `scripts/smoke.mjs`.

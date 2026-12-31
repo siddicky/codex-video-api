@@ -44,7 +44,7 @@ With `./run.sh`, a relative data folder is inside the repo. The default `data/` 
 
 To use your own key, write it to `api_key` and restart the server.
 
-While a video is read, it and its frames are in a `/tmp/codex-video-*` folder. The folder is removed after every request, whether it succeeded or not. A crash of the program itself during a video can leave one behind.
+While a video is read, it and its frames are in a `/tmp/codex-video-*` folder. The folder is removed when the frames have been read or reading them failed, which is before the call to Codex. A failed removal is not reported. So a folder can stay behind after a crash of the program itself during a video, or after a failed removal.
 
 ## Security notes
 

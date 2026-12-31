@@ -30,6 +30,7 @@ fn strip_prompt_noise(line: str) -> str {
     out.to_str() ?? ""
 }
 
+/// The query value of `name` in a redirect URL, empty when absent.
 pub fn query_value(url: str, name: str) -> str {
     let want = "$name="
     let at = match try url.find(want) {
@@ -51,8 +52,6 @@ pub fn query_value(url: str, name: str) -> str {
     }
 }
 
-/// The first request line of one loopback HTTP request (e.g.
-/// `GET /callback?code=..&state=.. HTTP/1.1`).
 fn read_request(conn: std.os.Fd) -> Result<std.bytes.Bytes, std.sys.IoError> needs { std.sys.Net } {
     let buf = std.bytes.Bytes.with_capacity(4096)
     let done = false
@@ -89,6 +88,8 @@ fn wait_for_redirect(port: u16) -> str needs { std.sys.Net } fails { std.sys.IoE
     first_line(buf)
 }
 
+/// The first request line of one loopback HTTP request (e.g.
+/// `GET /auth/callback?code=..&state=.. HTTP/1.1`).
 fn first_line(buf: std.bytes.Bytes) -> str {
     let view: [u8] = buf
     let i: u64 = 0

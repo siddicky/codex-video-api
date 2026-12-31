@@ -1,6 +1,6 @@
 namespace codex_video_api
 
-fn serve_loop(cfg: Config) needs { std.sys.Net, std.sys.Clock, std.sys.Poll, http.StreamApp } fails { std.sys.IoError, std.Malformed, http.RouteConflict } {
+fn serve_loop(cfg: Config) needs { std.sys.Net, std.sys.Clock, std.sys.Poll, http.StreamApp } fails { std.sys.IoError, http.RouteConflict } {
     let router = http.compile_stream_app()?
     let ip: std.sys.Ipv4Addr = if cfg.host == "0.0.0.0" {
         std.sys.Ipv4Addr.UNSPECIFIED
@@ -15,11 +15,7 @@ fn serve_loop(cfg: Config) needs { std.sys.Net, std.sys.Clock, std.sys.Poll, htt
         fail std.sys.IoError { kind: std.sys.IoKind.UnexpectedEof, path: "listener" }
     }
     let lraw = listener.borrow().raw_fd()
-    let outcome_res: Option<Result<(), std.sys.IoError>> = try run_reactor(lraw, router, cfg)
-    let outcome: Result<(), std.sys.IoError> = match outcome_res {
-        .Some(ok) => ok
-        .None => .Err(std.sys.IoError { kind: std.sys.IoKind.UnexpectedEof, path: "" })
-    }
+    let outcome = run_reactor(lraw, router, cfg)
     std.sys.Net.close(move listener)?
     outcome?
 }
@@ -28,7 +24,7 @@ fn run_reactor(
     lraw: i32,
     router: http.Router,
     cfg: Config,
-) -> Result<(), std.sys.IoError> needs { http.StreamApp, std.sys.Clock, std.sys.Poll, std.sys.Net } fails { http.RouteConflict, std.json.Bad, std.Malformed, http.ClientError, std.os.Errno, std.sys.IoError } {
+) -> Result<(), std.sys.IoError> needs { http.StreamApp, std.sys.Clock, std.sys.Poll, std.sys.Net } {
     let opened_r = try http.Reactor.open(http.Config { max_body: 134_217_728 }, lraw, 64)
     let r: http.Reactor = match opened_r {
         .Ok(r) => r

@@ -9,7 +9,7 @@ pub fn edit_chatgpt_body(body: [u8], session_id: str) -> Vec<u8> fails { std.jso
     let c = set_member(b, "stream", "true")?
     if session_id.len() > 0 {
         let quoted = std.bytes.Bytes.with_capacity(session_id.len() + 2)
-        quoted.push_str("\"$session_id\"")
+        std.json.push_str(mut quoted, session_id)
         set_member(c, "session_id", quoted.to_str() ?? "")?
     } else {
         c

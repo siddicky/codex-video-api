@@ -2,9 +2,8 @@ namespace codex_video_api
 
 const VIDEO_HEIGHT: u64 = 300
 
-/// Runs one /bin/sh script to completion. The reactor's request workers refuse
-/// `std.sys.Process.run`'s need set, so this goes through `spawn_io` + `close`,
-/// which only needs the shareable Host service.
+/// Runs one /bin/sh script to completion and captures its output. A nonzero
+/// exit is not a failure here; it is reported in `status`.
 fn run_sh(script: str) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command("/bin/sh")
     std.sys.arg(mut cmd, "-c")

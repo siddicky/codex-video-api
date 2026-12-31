@@ -6,32 +6,12 @@ pub struct Reply {
     pub body: Vec<u8>
 }
 
-fn json_escape(mut out: std.bytes.Bytes, text: str) {
-    let i: u64 = 0
-    while i < text.len() {
-        let c = text.byte(i)
-        if c == 34 || c == 92 {
-            out.push_byte(92)
-            out.push_byte(c)
-        } else if c == 10 {
-            out.push_str("\\n")
-        } else if c == 13 {
-            out.push_str("\\r")
-        } else if c == 9 {
-            out.push_str("\\t")
-        } else {
-            out.push_byte(c)
-        }
-        i += 1
-    }
-}
-
 /// A buffered JSON error reply in the OpenAI family's shape.
 pub fn openai_error_body(message: str) -> Vec<u8> {
     let out = std.bytes.Bytes.with_capacity(message.len() + 96)
-    out.push_str("{\"error\":{\"message\":\"")
-    json_escape(mut out, message)
-    out.push_str("\",\"type\":\"invalid_request_error\",\"code\":null}}")
+    out.push_str("{\"error\":{\"message\":")
+    std.json.push_str(mut out, message)
+    out.push_str(",\"type\":\"invalid_request_error\",\"code\":null}}")
     out.into_vec()
 }
 

@@ -11,7 +11,7 @@ pub fn now_ms() -> u64 needs { std.sys.Clock } {
 
 /// Loads the ChatGPT tokens and refreshes them when inside the margin. A
 /// failed refresh with `invalid_grant` yields NeedsLogin with the command.
-pub fn ensure_fresh_chatgpt(data_dir: str) -> TokState needs { std.sys.Fs, std.sys.Clock, http.Client, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+pub fn ensure_fresh_chatgpt(data_dir: str) -> TokState needs { std.sys.Fs, std.sys.Clock, http.Client, std.sys.Stdio } fails { std.sys.IoError } {
     let loaded = load_chatgpt(data_dir)
     let tokens = match loaded {
         .Some(t) => t
@@ -20,7 +20,7 @@ pub fn ensure_fresh_chatgpt(data_dir: str) -> TokState needs { std.sys.Fs, std.s
     let exp = if tokens.expires_at > 0 {
         tokens.expires_at
     } else {
-        jwt_exp_ms(tokens.access_token)?
+        jwt_claims(tokens.access_token).exp_ms
     }
     if !needs_refresh(exp, now_ms(), 48 * 60 * 60 * 1000) {
         return TokState.ChatgptTok(tokens)
@@ -35,7 +35,7 @@ pub fn ensure_fresh_chatgpt(data_dir: str) -> TokState needs { std.sys.Fs, std.s
             let account = if old_account.len() > 0 {
                 old_account
             } else {
-                chatgpt_account_id(access)
+                jwt_claims(access).account_id
             }
             let next = ChatgptTokens {
                 access_token: access,

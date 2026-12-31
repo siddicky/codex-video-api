@@ -1,10 +1,19 @@
 # codex-video-api
 
-An HTTP server that answers questions about videos through ChatGPT Codex.
+ChatGPT's [Video Understanding](https://help.openai.com/en/articles/20001708-analyze-uploaded-videos-with-video-understanding) as an API.
 
-You send a video to `POST /v1/responses`. The server takes still frames from it with ffmpeg, sends them to the Codex backend with your ChatGPT login, the same way `codex exec --image` does, and returns the answer in the shape of the OpenAI Responses API.
+In ChatGPT Work and Codex you can attach a video and ask what happens in it. This server lets your own code do that: send a video and a question to `POST /v1/responses` with an OpenAI SDK or plain HTTP, and get the answer in the shape of the OpenAI Responses API. It uses your ChatGPT login, not an OpenAI API key.
 
-The model sees sampled frames, not the video file. There is no audio.
+For example, you can ask:
+
+- "Summarize what happens and include timestamps for the key moments."
+- "What changes on screen between 00:10 and 00:20?"
+
+It does not call OpenAI's own video feature. The server takes still frames from the video with ffmpeg and sends them to the Codex backend, the same way `codex exec --image` does. That makes it different in three ways:
+
+- There is no audio, so it cannot tell you what is said.
+- The model sees about 2 frames per second, and fewer for clips longer than 32 seconds, so it can miss brief events.
+- A video can be about 95 MB. In ChatGPT the limit is 512 MB.
 
 ## Requirements
 
@@ -28,13 +37,36 @@ A failed login can still exit with status 0, so read what it prints.
 
 Clients of the `/v1` routes need the server's API key. If there is none, `serve`, `login` or `status` creates it, by default in `~/.codex-video-api/api_key`, and does not print it. Send it as `x-api-key` or as `Authorization: Bearer`.
 
+## Use it from an SDK
+
+Any SDK that supports the Responses API and a custom base URL should work. One that only uses `/v1/chat/completions` does not, because the server has no such route. With the OpenAI SDK for Python:
+
+```python
+import base64
+from pathlib import Path
+from openai import OpenAI
+
+key = (Path.home() / ".codex-video-api/api_key").read_text().strip()
+client = OpenAI(base_url="http://127.0.0.1:54650/v1", api_key=key)
+clip = base64.b64encode(Path("clip.mp4").read_bytes()).decode()
+response = client.responses.create(
+    model="gpt-6.3-astra",
+    store=False,  # required
+    input=[{"role": "user", "content": [  # has to be a list, not a string
+        {"type": "input_file", "filename": "clip.mp4", "file_data": f"data:video/mp4;base64,{clip}"},
+        {"type": "input_text", "text": "Describe what happens in this video."},
+    ]}],
+)
+print(response.output_text)
+```
+
 ## Example
 
-With the server running, ask about `clip.mp4`. The body goes through a pipe because a video can be too large for a command-line argument.
+The same request over HTTP, with curl. The body goes through a pipe because a video can be too large for a command-line argument.
 
 ```sh
 {
-  printf '{"model":"gpt-6.2-sol","store":false,"input":[{"role":"user","content":['
+  printf '{"model":"gpt-6.3-astra","store":false,"input":[{"role":"user","content":['
   printf '{"type":"input_file","filename":"clip.mp4","file_data":"data:video/mp4;base64,'
   base64 < clip.mp4 | tr -d '\n'
   printf '"},{"type":"input_text","text":"Describe what happens in this video."}]}]}'

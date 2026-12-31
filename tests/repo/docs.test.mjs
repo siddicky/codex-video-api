@@ -119,7 +119,11 @@ function variableNames(path) {
 test('P-11.1 the README covers what, requirements, quick start, a video example and links', async () => {
   const readme = read('README.md')
   assert.ok(readme.replace(/\n$/, '').split('\n').length <= 100, 'README.md has more than 100 lines')
-  assert.match(readme.split('\n## ')[0], /answers questions about videos through ChatGPT Codex/)
+  assertContains(
+    readme.split('\n## ')[0],
+    ['Video Understanding](https://help.openai.com/', 'OpenAI SDK or plain HTTP', '`POST /v1/responses`', 'There is no audio'],
+    'the introduction',
+  )
   assertContains(
     section('README.md', 'Requirements'),
     ['Blood toolchain 0.0.28', '`ffmpeg`', '`ffprobe`', 'ChatGPT plan'],

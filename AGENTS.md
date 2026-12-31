@@ -5,12 +5,12 @@ Run `blood check` and `blood test` after edits (both auto-sync disk).
 ## Layout
 
 - `src/`: the package. `main.blood`, `cli.blood` and `config.blood`, then `server/`, `codex/`, `auth/`, `video/` and `json/`. Blood tests sit beside their source as `*_tests.blood`.
-- `tests/`: Node tests. `unit/` reports the Blood tests, `e2e/` starts `./run.sh`, `repo/` checks the repo, `helpers/` is shared code.
+- `tests/`: Node tests. `unit/` reports the Blood tests, `e2e/` builds the program and starts it, `repo/` checks the repo, `helpers/` is shared code.
 - `scripts/smoke.mjs`: check of a running server.
 - `docs/`: [API](docs/api.md), [configuration](docs/configuration.md), [architecture](docs/architecture.md).
 
 ## Commands
 
 - `make check`, `make lint`, `make test`, or `make ci` for all three in order. On a fresh clone run `make check` before `make lint`.
-- `./run.sh serve`, `./run.sh login`, `./run.sh status`.
+- `make build` compiles `bin/codex-video-api`. Its commands: `serve`, `login`, `status`, `help`.
 - More in [CONTRIBUTING.md](CONTRIBUTING.md).

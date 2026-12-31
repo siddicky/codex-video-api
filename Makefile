@@ -1,5 +1,6 @@
 BLOOD ?= $(or $(wildcard $(HOME)/.local/bin/blood),blood)
 NODE ?= node
+PROGRAM ?= bin/codex-video-api
 TEST_FILES = $(sort $(wildcard tests/*/*.test.mjs))
 
 .PHONY: help check test lint build serve smoke ci
@@ -10,8 +11,8 @@ help:
 	@echo 'check  type-check the package'
 	@echo 'test   run the Blood tests, then the Node tests'
 	@echo 'lint   lint the package'
-	@echo 'build  write bin/codex-video-api'
-	@echo 'serve  start the API server'
+	@echo 'build  compile bin/codex-video-api'
+	@echo 'serve  build and start the API server'
 	@echo 'smoke  check a running server'
 	@echo 'ci     run check, lint and test'
 
@@ -26,10 +27,10 @@ lint:
 	$(BLOOD) lint
 
 build:
-	$(BLOOD) build -o bin/codex-video-api
+	$(BLOOD) build -o $(PROGRAM)
 
-serve:
-	BLOOD="$(BLOOD)" ./run.sh serve
+serve: build
+	$(PROGRAM) serve
 
 smoke:
 	$(NODE) scripts/smoke.mjs

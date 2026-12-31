@@ -7,7 +7,7 @@ const COMMANDS = ['serve', 'login', 'status']
 const VARIABLES = {
   CODEX_VIDEO_PORT: '54650',
   CODEX_VIDEO_HOST: 'localhost',
-  CODEX_VIDEO_DATA_DIR: 'data/api',
+  CODEX_VIDEO_DATA_DIR: '~/.codex-video-api',
   CODEX_VERSION: '0.180.0',
   CODEX_UPSTREAM: 'https://chatgpt.com',
 }

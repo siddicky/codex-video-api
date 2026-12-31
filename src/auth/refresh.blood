@@ -15,7 +15,7 @@ pub fn ensure_fresh_chatgpt(data_dir: str) -> TokState needs { std.sys.Fs, std.s
     let loaded = load_chatgpt(data_dir)
     let tokens = match loaded {
         .Some(t) => t
-        .None => return TokState.NeedsLogin("./run.sh login")
+        .None => return TokState.NeedsLogin(LOGIN_COMMAND)
     }
     let exp = if tokens.expires_at > 0 {
         tokens.expires_at
@@ -51,7 +51,7 @@ pub fn ensure_fresh_chatgpt(data_dir: str) -> TokState needs { std.sys.Fs, std.s
             save_chatgpt(next, data_dir)?
             state
         }
-        .Err(RefreshErr.InvalidGrant) => TokState.NeedsLogin("./run.sh login")
+        .Err(RefreshErr.InvalidGrant) => TokState.NeedsLogin(LOGIN_COMMAND)
         .Err(RefreshErr.Failed(reason)) => {
             std.sys.Stdio.eprintln("chatgpt refresh failed: $reason")
             TokState.ChatgptTok(kept)

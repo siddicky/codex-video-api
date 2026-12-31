@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
-function bloodProgram() {
+export function bloodProgram() {
   if (process.env.BLOOD) return process.env.BLOOD
   const installed = join(homedir(), '.local', 'bin', 'blood')
   return existsSync(installed) ? installed : 'blood'

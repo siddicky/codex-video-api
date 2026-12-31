@@ -1,5 +1,7 @@
 namespace codex_video_api
 
+pub const LOGIN_COMMAND: str = "codex-video-api login"
+
 enum Command {
     Serve,
     Login,
@@ -27,7 +29,7 @@ fn parse_command(move first: Option<str>) -> Command {
 }
 
 fn usage_text() -> str {
-    r#"usage: ./run.sh [command]
+    r#"usage: codex-video-api [command]
 
 commands:
   serve             run the API server (default)
@@ -38,7 +40,7 @@ commands:
 variables (default):
   CODEX_VIDEO_PORT      listen port (54650)
   CODEX_VIDEO_HOST      listen address, IPv4 or localhost (localhost)
-  CODEX_VIDEO_DATA_DIR  folder for the API key and login (data/api)
+  CODEX_VIDEO_DATA_DIR  folder for the API key and login (~/.codex-video-api)
   CODEX_VERSION         Codex version sent upstream (0.180.0)
   CODEX_UPSTREAM        upstream base URL (https://chatgpt.com)
 "#
@@ -49,7 +51,7 @@ fn status_text(data_dir: str) -> str needs { std.sys.Fs, std.sys.Clock } {
     out.push_str("chatgpt: ")
     out.push_str(match load_chatgpt(data_dir) {
         .Some(t) => expiry_text(t.expires_at)
-        .None => "not logged in (./run.sh login)"
+        .None => "not logged in ($LOGIN_COMMAND)"
     })
     out.push_str("\n")
     out.to_str() ?? ""

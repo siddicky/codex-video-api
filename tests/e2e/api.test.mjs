@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { startServer } from '../helpers/server.mjs'
-
-const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 const TEXT_BODY = JSON.stringify({
   model: 'gpt-6.2-sol',
@@ -206,15 +203,29 @@ test('P-2.6 an unreadable video is 400 with the reason from ffmpeg', async () =>
   })
 })
 
-test('P-2.7 the default data folder keeps serving an old key and login', async () => {
-  const leftOut = new Set(['.git', '.claude', '.spec-ralph', 'review-run', 'node_modules', 'bin', 'clips', 'data'])
-  await withTempDir(async (copy) => {
-    cpSync(REPO, copy, {
-      recursive: true,
-      filter: (source) => !leftOut.has(relative(REPO, source).split(sep)[0]),
-    })
-    const dataDir = join(copy, 'data', 'api')
+test('P-2.7 without a named data folder an old key and login are served from the home folder', async () => {
+  await withTempDir(async (home) => {
+    const dataDir = join(home, '.codex-video-api')
     const login = writeOldLogin(dataDir)
-    await withServer({ root: copy, dataDir: null }, (server) => assertOldLoginServed(server, dataDir, login))
+    await withServer({ home, dataDir: null }, (server) => assertOldLoginServed(server, dataDir, login))
   })
+})
+
+test('a new default data folder and its key belong to their owner only', async () => {
+  await withServer({ dataDir: null }, async (server) => {
+    assert.ok(server.dataDir.endsWith('/.codex-video-api'), server.dataDir)
+    assert.equal(statSync(server.dataDir).mode & 0o777, 0o700)
+    assert.equal(statSync(join(server.dataDir, 'api_key')).mode & 0o777, 0o600)
+  })
+})
+
+test('without a home folder and a named data folder the server does not start', async () => {
+  const server = await startServer({}, { home: '', dataDir: null })
+  try {
+    assert.equal(server.outcome, 'exited', server.stderr)
+    assert.equal(server.code, 1)
+    assert.equal(server.stderr, 'no data folder: set HOME or CODEX_VIDEO_DATA_DIR\n')
+  } finally {
+    await server.stop()
+  }
 })

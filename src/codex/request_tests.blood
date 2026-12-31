@@ -114,3 +114,31 @@ test "P-8.4 the reply path sends the grant of an old four-field token file and l
         assert std.sys.Fs.read_text(path)? == old
     }
 }
+
+test "a Codex error reply loses the access token in its body and content type" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("codex-video-test")?
+        defer {
+            dir.close_quiet()
+        }
+        let login = r#"{"access_token":"synthetic-access","refresh_token":"synthetic-refresh","account_id":"synthetic-account","expires_at":4102444800000}"#
+        std.sys.Fs.write(std.path.join(dir.path(), "chatgpt.json"), std.bytes.of_str(login))?
+        let state = ProxyState { cfg: test_config(dir.path()) }
+        let headers = http.ClientHeaders.new()
+        headers.set("content-type", "text/plain; note=synthetic-access")?
+        let refusal = http.StubReply.Ok { status: 401, headers: headers, body: std.bytes.of_str("bad token synthetic-access") }
+        let stub = http.ClientStubConfig.empty().with_default_reply(move refusal)
+        provide { http.Client.Stub(move stub) } {
+            let pending = Pending {
+                plan: Plan.Chatgpt,
+                body: Vec.new<u8>(),
+                passthrough: Vec.new<Header>(),
+                want_stream: false,
+            }
+            let reply = blocking_reply(state, move pending, std.bytes.of_str(""))?
+            assert reply.status == 401
+            assert reply.content_type == "text/plain; note=[redacted]"
+            assert reply.body == std.bytes.of_str("bad token [redacted]")
+        }
+    }
+}

@@ -84,8 +84,8 @@ async function requestsSentBy(script, clip, key) {
     await once(server, 'listening')
     const address = `127.0.0.1:${server.address().port}`
     writeFileSync(join(folder, 'clip.mp4'), clip)
-    mkdirSync(join(folder, 'data', 'api'), { recursive: true })
-    writeFileSync(join(folder, 'data', 'api', 'api_key'), `${key}\n`)
+    mkdirSync(join(folder, '.codex-video-api'))
+    writeFileSync(join(folder, '.codex-video-api', 'api_key'), `${key}\n`)
     const proxy = `http://${address}`
     const child = spawn('/bin/sh', ['-c', script.replaceAll('127.0.0.1:54650', address)], {
       cwd: folder,
@@ -126,7 +126,7 @@ test('P-11.1 the README covers what, requirements, quick start, a video example 
     'Requirements',
   )
   const start = fencedBlocks(section('README.md', 'Quick start'))
-  assert.ok(start.some((block) => block.includes('./run.sh login') && block.includes('./run.sh serve')))
+  assert.ok(start.some((block) => block.includes('codex-video-api login') && block.includes('codex-video-api serve')))
   const example = fencedBlocks(section('README.md', 'Example')).find((block) => block.includes('input_file'))
   assert.ok(example, 'the Example section has no block with an input_file')
   const clip = Buffer.from(Array.from({ length: 200 }, (_, index) => index))

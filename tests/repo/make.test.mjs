@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { startServer } from '../helpers/server.mjs'
@@ -56,11 +56,11 @@ function cleanEnv(extra) {
   return { ...env, ...extra }
 }
 
-function make(dir, targets, failOn = '') {
+function make(dir, targets, failOn = '', extra = []) {
   const log = join(dir, 'calls')
   writeFileSync(log, '')
   const overrides = [`BLOOD=${standIn(join(dir, 'blood'), 'blood')}`, `NODE=${standIn(join(dir, 'node'), 'node')}`]
-  const run = spawnSync('make', [...targets, ...overrides], {
+  const run = spawnSync('make', [...targets, ...overrides, ...extra], {
     cwd: REPO,
     env: cleanEnv({ CALL_LOG: log, FAIL_ON: failOn }),
     encoding: 'utf8',
@@ -92,7 +92,6 @@ test('P-9.2 each target makes its calls', () =>
       check: ['blood check'],
       lint: ['blood lint'],
       build: ['blood build -o bin/codex-video-api'],
-      serve: ['blood run -- serve'],
       smoke: ['node scripts/smoke.mjs'],
       test: ['blood test', nodeTests],
       ci: ['blood check', 'blood lint', 'blood test', nodeTests],
@@ -102,6 +101,10 @@ test('P-9.2 each target makes its calls', () =>
       assert.equal(run.status, 0, run.output)
       assert.deepEqual(run.calls, calls, target)
     }
+    const program = standIn(join(dir, 'codex-video-api'), 'program')
+    const run = make(dir, ['serve'], '', [`PROGRAM=${program}`])
+    assert.equal(run.status, 0, run.output)
+    assert.deepEqual(run.calls, [`blood build -o ${program}`, 'program serve'])
   }))
 
 test('P-9.2 a failing program fails ci and test, and nothing runs after it', () =>
@@ -114,26 +117,6 @@ test('P-9.2 a failing program fails ci and test, and nothing runs after it', () 
         assert.ok(run.calls.at(-1)?.startsWith(failOn), `${target} ran on after ${failOn}: ${run.calls}`)
       }
     }
-  }))
-
-test('P-9.2 run.sh uses the blood in HOME, else the one on PATH', () =>
-  withTempDir((dir) => {
-    const log = join(dir, 'calls')
-    standIn(join(dir, 'path', 'blood'), 'path')
-    const runScript = () => {
-      writeFileSync(log, '')
-      const env = cleanEnv({
-        CALL_LOG: log,
-        HOME: join(dir, 'home'),
-        PATH: `${join(dir, 'path')}${delimiter}${process.env.PATH}`,
-      })
-      const run = spawnSync(join(REPO, 'run.sh'), ['status'], { env, encoding: 'utf8', timeout: 60_000 })
-      assert.equal(run.status, 0, run.stderr)
-      return readFileSync(log, 'utf8')
-    }
-    assert.equal(runScript(), 'path run -- status\n')
-    standIn(join(dir, 'home', '.local', 'bin', 'blood'), 'home')
-    assert.equal(runScript(), 'home run -- status\n')
   }))
 
 function smoke(script, env) {
@@ -168,9 +151,10 @@ test('P-9.3 smoke checks a running server and fails on a wrong key', () =>
 
       const copy = join(dir, 'scripts', 'smoke.mjs')
       cpSync(script, copy)
-      mkdirSync(join(dir, 'data', 'api'), { recursive: true })
-      writeFileSync(join(dir, 'data', 'api', 'api_key'), `${key}\n`)
-      const byDefault = await smoke(copy, cleanEnv({ CODEX_VIDEO_URL: server.url, CODEX_VIDEO_KEY: '' }))
+      mkdirSync(join(dir, '.codex-video-api'))
+      writeFileSync(join(dir, '.codex-video-api', 'api_key'), `${key}\n`)
+      const own = { CODEX_VIDEO_URL: server.url, CODEX_VIDEO_KEY: '', CODEX_VIDEO_DATA_DIR: '', HOME: dir }
+      const byDefault = await smoke(copy, cleanEnv(own))
       assert.equal(byDefault.code, 0, byDefault.stderr)
       assert.ok(byDefault.lines.includes(`skip video: no clip at ${join(dir, 'clips', 'sample.mp4')}`))
     } finally {

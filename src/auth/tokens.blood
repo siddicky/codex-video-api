@@ -33,7 +33,7 @@ pub fn load_chatgpt(data_dir: str) -> Option<ChatgptTokens> needs { std.sys.Fs }
 }
 
 pub fn save_chatgpt(move t: ChatgptTokens, data_dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.make_dir_all(data_dir)?
+    make_data_dir(data_dir)?
     let text = std.json.encode<ChatgptTokens>(t)
     std.sys.Fs.write(chatgpt_path(data_dir), std.bytes.of_str(text))?
 }

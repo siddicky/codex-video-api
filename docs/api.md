@@ -50,7 +50,7 @@ Without `"stream": true`, when Codex answers 200, the server returns, as JSON, t
 
 With `"stream": true` a successful reply is SSE, and all of it arrives only once the model has finished. The server passes on what Codex sent and does not check that it is SSE.
 
-For a reply from Codex that is not 200, the status and body are passed on, and the content type too, or `application/json` when Codex names none. This holds with or without `"stream": true`. The one change to the body: every copy of the server's current access token in it is replaced with `[redacted]`.
+For a reply from Codex that is not 200, the status and body are passed on, and the content type too, or `application/json` when Codex names none. This holds with or without `"stream": true`. The one change: every copy of the server's current access token in it, or in the content type, is replaced with `[redacted]`.
 
 ## Errors
 
@@ -62,7 +62,7 @@ The errors in this table have an OpenAI-shaped JSON body: `{"error":{"message":"
 | 401 | Missing or wrong API key (`invalid x-api-key`). |
 | 404 | No such route or method. |
 | 502 | The call to Codex failed (a reply over 64 MiB included), or a refreshed login could not be saved. |
-| 503 | Not logged in, or the login was rejected on refresh. Run `./run.sh login`. |
+| 503 | Not logged in, or the login was rejected on refresh. Run `codex-video-api login`. |
 
 Because replies from Codex that are not 200 are passed on, a 400 or 401 can also come from Codex.
 
@@ -78,6 +78,6 @@ A request that the HTTP layer itself refuses gets a plain text body, for example
 - A video must be in a format that your `ffmpeg` can decode.
 - A reply from Codex can be at most 64 MiB. A larger one gives status 502.
 - Replies are buffered, with or without `"stream": true`. Allow minutes in your client timeout for long answers.
-- Token refresh is untested. On a request, the server refreshes a login that is within 48 hours of expiry. That path has not run against the real service. If it fails, run `./run.sh login` again.
+- Token refresh is untested. On a request, the server refreshes a login that is within 48 hours of expiry. That path has not run against the real service. If it fails, run `codex-video-api login` again.
 - This is not an OpenAI API account. It uses a ChatGPT subscription through the Codex backend. It may break when OpenAI changes the client protocol, and it may be against the plan's terms.
 - It is tied to one Codex CLI version. The headers and login parameters copy Codex CLI 0.180.0. A new CLI version may need changes in `src/config.blood` (version), `src/codex/models.blood` (client name and user agent), `src/codex/request.blood` (headers), and `src/auth/login.blood`, `src/auth/redirect.blood` and `src/auth/token_client.blood` (login parameters).

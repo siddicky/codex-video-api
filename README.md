@@ -8,7 +8,7 @@ The model sees sampled frames, not the video file. There is no audio.
 
 ## Requirements
 
-- Blood toolchain 0.0.28 (`blood`)
+- Blood toolchain 0.0.28 (`blood`) and `make`, to build the program
 - `ffmpeg` and `ffprobe` on the server's `PATH`
 - On Linux, `clang` and `lld`
 - A ChatGPT plan with Codex access. This was tested on a Pro plan.
@@ -16,14 +16,17 @@ The model sees sampled frames, not the video file. There is no audio.
 ## Quick start
 
 ```sh
-./run.sh login     # prints a URL to open in a browser on this machine
-./run.sh status    # shows how long the saved login is valid
-./run.sh serve     # listens on 127.0.0.1:54650
+make build                   # compiles bin/codex-video-api
+bin/codex-video-api login    # prints a URL to open in a browser on this machine
+bin/codex-video-api status   # shows how long the saved login is valid
+bin/codex-video-api serve    # listens on 127.0.0.1:54650
 ```
+
+The program is one file. You can copy it to a folder on your `PATH` and run `codex-video-api` from anywhere.
 
 A failed login can still exit with status 0, so read what it prints.
 
-Clients of the `/v1` routes need the server's API key. If there is none, `serve`, `login` or `status` creates it, by default in `data/api/api_key`, and does not print it. Send it as `x-api-key` or as `Authorization: Bearer`.
+Clients of the `/v1` routes need the server's API key. If there is none, `serve`, `login` or `status` creates it, by default in `~/.codex-video-api/api_key`, and does not print it. Send it as `x-api-key` or as `Authorization: Bearer`.
 
 ## Example
 
@@ -39,7 +42,7 @@ With the server running, ask about `clip.mp4`. The body goes through a pipe beca
   -H @/dev/fd/3 \
   -H "content-type: application/json" \
   --data-binary @- 3<<KEY
-x-api-key: $(cat data/api/api_key)
+x-api-key: $(cat ~/.codex-video-api/api_key)
 KEY
 ```
 

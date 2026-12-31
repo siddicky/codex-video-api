@@ -50,12 +50,29 @@ fn strip_nl(move text: str) -> str {
     out.to_str() ?? ""
 }
 
+/// Creates the data folder for its owner only. A folder that exists keeps its
+/// mode.
+pub fn make_data_dir(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(path)? {
+        return
+    }
+    let parent = std.path.parent(path) ?? ""
+    if parent.len() > 0 {
+        std.sys.Fs.make_dir_all(parent)?
+    }
+    let made: Option<()> = try std.sys.Fs.create_dir_mode(path, 0o700)
+    if made.is_none() {
+        // Another process made it first, or this fails with the reason.
+        std.sys.Fs.make_dir_all(path)?
+    }
+}
+
 fn load_or_make_key(data_dir: str) -> str needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.os.Errno } {
     let path = std.path.join(data_dir, "api_key")
     if std.sys.Fs.exists(path)? {
         return strip_nl(std.sys.Fs.read_text(path)?)
     }
-    std.sys.Fs.make_dir_all(data_dir)?
+    make_data_dir(data_dir)?
     let raw = std.sys.Random.bytes(32)?
     let key = std.enc.hex_str(raw)
     std.sys.Fs.write(path, std.bytes.of_str("${key}\n"))?
@@ -81,8 +98,24 @@ fn listen_host() -> std.sys.Ipv4Addr needs { std.sys.Env, std.sys.Stdio, std.sys
     parse_listen_host(text) ?? refuse_listen_host(text)
 }
 
-pub fn load_data_dir() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.os.Errno } {
-    let data_dir = env_or("CODEX_VIDEO_DATA_DIR", "data/api")
+/// `.codex-video-api` in the home folder. Without a home folder the program
+/// stops: it does not guess a place for the key and the login.
+fn default_data_dir() -> str needs { std.sys.Env, std.sys.Stdio, std.sys.Process } {
+    let home = env_or("HOME", "")
+    if home.len() == 0 {
+        std.sys.Stdio.eprintln("no data folder: set HOME or CODEX_VIDEO_DATA_DIR")
+        std.sys.Process.exit(1)
+    }
+    std.path.join(home, ".codex-video-api")
+}
+
+pub fn load_data_dir() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.os.Errno } {
+    let named = env_or("CODEX_VIDEO_DATA_DIR", "")
+    let data_dir = if named.len() > 0 {
+        named
+    } else {
+        default_data_dir()
+    }
     let _key = load_or_make_key(data_dir)?
     data_dir
 }

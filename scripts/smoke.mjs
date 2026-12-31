@@ -1,22 +1,24 @@
 // Live check for the video API. Start it first, then: node scripts/smoke.mjs
 // Uses CODEX_VIDEO_URL and CODEX_VIDEO_KEY when set, otherwise 127.0.0.1:54650
-// and the key file data/api/api_key in the repo root.
+// and the api_key file in CODEX_VIDEO_DATA_DIR or ~/.codex-video-api.
 //
 // The video case needs a real clip: set VIDEO to a path under 100 MB (default clips/sample.mp4).
 // It spends one ChatGPT turn, so it is skipped when the file is missing.
 
 import { existsSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const base = process.env.CODEX_VIDEO_URL ?? 'http://127.0.0.1:54650'
+const keyFile = join(process.env.CODEX_VIDEO_DATA_DIR || join(homedir(), '.codex-video-api'), 'api_key')
 let key = process.env.CODEX_VIDEO_KEY ?? ''
 if (!key) {
   try {
-    key = readFileSync(join(root, 'data', 'api', 'api_key'), 'utf8').trim()
+    key = readFileSync(keyFile, 'utf8').trim()
   } catch {
-    console.error('no CODEX_VIDEO_KEY and no data/api/api_key; is the proxy started?')
+    console.error(`no CODEX_VIDEO_KEY and no ${keyFile}; is the server started?`)
     process.exit(1)
   }
 }

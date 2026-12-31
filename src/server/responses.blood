@@ -81,12 +81,15 @@ fn blocking_reply(state: ProxyState, move p: Pending, date: [u8]) -> Reply needs
                 }
             }
             let content_type = content_type_of(res)
-            let reply_body = if res.status == 200 {
-                res.body
-            } else {
-                redact(res.body, tokens.access_token)
+            if res.status == 200 {
+                return Reply { status: 200, content_type, body: res.body }
             }
-            Reply { status: res.status, content_type, body: reply_body }
+            let clean_type = redact(std.bytes.of_str(content_type), tokens.access_token)
+            Reply {
+                status: res.status,
+                content_type: clean_type.to_str() ?? "application/json",
+                body: redact(res.body, tokens.access_token),
+            }
         }
     }
 }

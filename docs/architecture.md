@@ -23,7 +23,7 @@ Paths are relative to `src/`. Each `*_tests.blood` file sits beside the code it 
 | --- | --- |
 | `main.blood` | Entry point and command dispatch |
 | `cli.blood` | Command parsing, usage text, status text |
-| `config.blood` | Environment variables, listen address, API key file |
+| `config.blood` | Environment variables, listen address, data folder, API key file |
 | `server/serve.blood` | Listener and event loop |
 | `server/router.blood` | Routes |
 | `server/responses.blood` | `POST /v1/responses` |

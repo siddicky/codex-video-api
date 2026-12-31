@@ -3,23 +3,31 @@ namespace codex_video_api
 pub fn main() -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, http.RouteConflict, std.os.Errno } {
     provide { std.sys.Host, tls.Unaudited, std.tasks.Tasks = std.tasks.PoolTasks, http.DnsLookup, http.Client.Live } {
         let args = std.os.args()
-        let cmd: str = match args.get_cloned(0) {
-            .Some(c) => c
-            .None => "serve"
-        }
-        if cmd == "login" {
-            let outcome = login(load_data_dir()?)?
-            std.sys.Stdio.eprintln(outcome.note)
-            0
-        } else if cmd == "status" {
-            std.sys.Stdio.eprintln(status_text(load_data_dir()?))
-            0
-        } else {
-            let cfg = load_config()?
-            provide { ProxyApp(ProxyState { cfg: cfg.clone() }) } {
-                serve_loop(cfg)?
+        match parse_command(args.get_cloned(0)) {
+            .Serve => {
+                let cfg = load_config()?
+                provide { ProxyApp(ProxyState { cfg: cfg.clone() }) } {
+                    serve_loop(cfg)?
+                }
+                0
             }
-            0
+            .Login => {
+                let outcome = login(load_data_dir()?)?
+                std.sys.Stdio.eprintln(outcome.note)
+                0
+            }
+            .Status => {
+                std.sys.Stdio.eprintln(status_text(load_data_dir()?))
+                0
+            }
+            .Help => {
+                std.sys.Stdio.write_out(std.bytes.of_str(usage_text()))?
+                0
+            }
+            .Unknown(text) => {
+                std.sys.Stdio.eprintln("unknown command: ${text}\n${usage_text()}")
+                2
+            }
         }
     }
 }

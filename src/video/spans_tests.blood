@@ -1,0 +1,12 @@
+namespace codex_video_api
+
+test "video: finds input_file video blocks" {
+    let body = std.bytes.of_str("{\"model\":\"m\",\"input\":[{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"hi\"},{\"type\":\"input_file\",\"filename\":\"c.mp4\",\"file_data\":\"data:video/mp4;base64,AAAA\"}]}]}")
+    let spans = video_spans(body)?
+    assert spans.len() == 1
+    let s = spans.get_cloned(0) ?? VideoSpan { start: 0, end: 0, file_data: "" }
+    assert s.file_data == "data:video/mp4;base64,AAAA"
+    let text = std.text.from_utf8_slice(body[s.start..s.end])?
+    assert text.contains("input_file")
+    assert !text.contains("input_text")
+}

@@ -1,0 +1,88 @@
+namespace codex_video_api
+
+/// Runs one /bin/sh script to completion. The reactor's request workers refuse
+/// `std.sys.Process.run`'s need set, so this goes through `spawn_io` + `close`,
+/// which only needs the shareable Host service.
+fn run_sh(script: str) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("/bin/sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, script)
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Capture, own_group: false, reset_sigpipe: false })?
+    std.sys.IoChild.close(move child)?
+}
+
+fn probe_duration_ms(path: str) -> u64 needs { std.sys.Process } {
+    let script = "ffprobe -v error -show_entries format=duration -of csv=p=0 '${path}'"
+    let out_opt: Option<std.sys.Output> = try run_sh(script)
+    match out_opt {
+        .Some(out) => parse_seconds_ms(out.stdout)
+        .None => 0
+    }
+}
+
+/// "5.0\n" or "12.345\n" -> whole milliseconds, 0 when unparseable.
+fn parse_seconds_ms(text: str) -> u64 {
+    let t = text.trim()
+    let dot = match try t.find(".") {
+        .Ok(d) => d
+        .Err(_) => {
+            let whole: Option<u64> = try std.num.parse_u64(t)
+            return match whole {
+                .Some(v) => v * 1_000
+                .None => 0
+            }
+        }
+    }
+    let whole_opt: Option<u64> = try std.num.parse_u64(t[0..dot])
+    let whole = match whole_opt {
+        .Some(v) => v
+        .None => return 0
+    }
+    let frac = t[dot + 1..]
+    // ffprobe prints six fraction digits; only the first three are milliseconds.
+    let frac_len: u64 = if frac.len() < 3 {
+        frac.len()
+    } else {
+        3
+    }
+    let ms_opt: Option<u64> = try std.num.parse_u64(frac[0..frac_len])
+    let ms = match ms_opt {
+        .Some(v) => v
+        .None => 0
+    }
+    let scale: u64 = match frac_len {
+        0 => 1_000
+        1 => 100
+        2 => 10
+        _ => 1
+    }
+    whole * 1_000 + ms * scale
+}
+
+fn mime_ext(mime: str) -> str {
+    if mime.ends_with("webm") {
+        "webm"
+    } else if mime.ends_with("quicktime") {
+        "mov"
+    } else if mime.ends_with("mpeg") {
+        "mpg"
+    } else if mime.ends_with("matroska") {
+        "mkv"
+    } else {
+        "mp4"
+    }
+}
+
+/// Milli-fps as "2.000" style text for ffmpeg's fps filter.
+fn milli_str(milli: u64) -> str {
+    "${milli / 1_000}.${pad3(milli % 1_000)}"
+}
+
+fn pad3(v: u64) -> str {
+    let d = std.bytes.of_str("0123456789")
+    let out = std.bytes.Bytes.with_capacity(3)
+    out.push_byte(d[((v / 100) % 10)])
+    out.push_byte(d[((v / 10) % 10)])
+    out.push_byte(d[(v % 10)])
+    out.to_str() ?? "000"
+}

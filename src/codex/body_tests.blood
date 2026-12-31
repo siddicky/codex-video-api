@@ -1,0 +1,9 @@
+namespace codex_video_api
+
+test "chatgpt body edit forces streaming and drops limits" {
+    let edited = edit_chatgpt_body(std.bytes.of_str(r#"{"model":"gpt-5.4","input":[],"max_output_tokens":99}"#), "sess-1")?
+    let text = edited.to_str()?
+    assert text.contains("\"stream\":true")
+    assert !text.contains("max_output_tokens")
+    assert text.contains("\"model\":\"gpt-5.4\"")
+}

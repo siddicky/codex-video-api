@@ -1,0 +1,12 @@
+namespace codex_video_api
+
+fn auth_ok(state: ProxyState, req: http.Request) -> bool {
+    match req.header("x-api-key") {
+        .Some(v) => return v == state.cfg.api_key
+        .None => ()
+    }
+    match req.bearer() {
+        .Some(v) => return v == state.cfg.api_key
+        .None => return false
+    }
+}

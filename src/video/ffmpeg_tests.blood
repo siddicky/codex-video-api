@@ -1,0 +1,18 @@
+namespace codex_video_api
+
+test "video: ffprobe durations with six fraction digits parse to milliseconds" {
+    // ffprobe -of csv=p=0 prints the duration with six fraction digits.
+    assert parse_seconds_ms("6.000000") == 6_000
+    assert parse_seconds_ms("4.800000") == 4_800
+    assert parse_seconds_ms("6.600000") == 6_600
+    assert parse_seconds_ms("14.625000") == 14_625
+    assert parse_seconds_ms("0.041667") == 41
+    assert parse_seconds_ms("\n6.000000\n") == 6_000
+}
+
+test "video: ffprobe durations without a fraction do not trap" {
+    assert parse_seconds_ms("100") == 100_000
+    assert parse_seconds_ms("7.5") == 7_500
+    assert parse_seconds_ms("N/A") == 0
+    assert parse_seconds_ms("") == 0
+}

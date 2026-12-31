@@ -1,0 +1,12 @@
+namespace codex_video_api
+
+test "passthrough keeps provider headers and drops hop and auth headers" {
+    assert !is_hop("x-app")
+    assert !is_hop("X-Stainless-Retry-Count")
+    assert is_hop("Authorization")
+    assert is_hop("X-Api-Key")
+    assert is_hop("Connection")
+    assert is_hop("Accept-Encoding")
+    assert is_hop("Host")
+    assert is_hop("X-Forwarded-For")
+}

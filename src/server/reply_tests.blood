@@ -1,0 +1,8 @@
+namespace codex_video_api
+
+test "error bodies carry the OpenAI shape" {
+    let o = openai_error_body("bad key")
+    assert o.to_str()? == "{\"error\":{\"message\":\"bad key\",\"type\":\"invalid_request_error\",\"code\":null}}"
+    let esc = openai_error_body("he said \"hi\"")
+    assert esc.to_str()?.contains("\\\"hi\\\"")
+}

@@ -1,0 +1,77 @@
+namespace codex_video_api
+
+// The client-facing StreamApp: routes, local-key authentication, body edits,
+// and queueing of streaming work for the serve loop.
+
+pub struct ProxyState {
+    pub cfg: Config
+}
+
+const ROUTE_RESPONSES: u32 = 2
+const ROUTE_MODELS: u32 = 3
+const ROUTE_HEALTH: u32 = 4
+
+pub layer ProxyApp(state: ProxyState): http.StreamApp needs { std.sys.Fs, std.sys.Clock, http.Client, std.sys.Random, std.sys.Net, std.sys.Stdio, std.sys.Process } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add_stream(http.Method.Post, "/v1/responses", ROUTE_RESPONSES)?
+        b.add(http.Method.Get, "/v1/models", ROUTE_MODELS)?
+        b.add(http.Method.Get, "/health", ROUTE_HEALTH)?
+        ()
+    }
+
+    fn check_head(req: http.Request) -> http.HeadVerdict {
+        http.HeadVerdict.Proceed
+    }
+
+    fn handle(
+        id: http.ConnId,
+        mut req: http.Request,
+        date: [u8],
+        close: bool,
+        mut tx: std.bytes.Bytes,
+    ) -> http.StreamAction {
+        let out: Option<http.StreamAction> = try dispatch_route(state, id, mut req, date, mut tx)
+        match out {
+            .Some(action) => action
+            .None => {
+                write_full(mut tx, 500, date, "application/json", openai_error_body("internal proxy error"))
+                http.StreamAction.Respond
+            }
+        }
+    }
+
+    fn on_stream_close(id: http.ConnId, reason: http.StreamCloseReason) {
+    }
+
+    fn on_upgrade_detach(move detached: http.DetachedConn) {
+        detached.close()
+    }
+}
+
+fn dispatch_route(
+    state: ProxyState,
+    id: http.ConnId,
+    mut req: http.Request,
+    date: [u8],
+    mut tx: std.bytes.Bytes,
+) -> http.StreamAction needs { std.sys.Fs, std.sys.Clock, http.Client, std.sys.Random, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad, http.ClientError, std.os.Errno } {
+    match req.route_id() {
+        ROUTE_RESPONSES => handle_responses(state, id, req, date, mut tx)?
+        ROUTE_MODELS => {
+            if !auth_ok(state, req) {
+                write_full(mut tx, 401, date, "application/json", openai_error_body("invalid x-api-key"))
+                return http.StreamAction.Respond
+            }
+            write_full(mut tx, 200, date, "application/json", std.bytes.of_str(MODELS_JSON))
+            http.StreamAction.Respond
+        }
+        ROUTE_HEALTH => {
+            write_full(mut tx, 200, date, "application/json", health_body(state))
+            http.StreamAction.Respond
+        }
+        _ => {
+            write_full(mut tx, 404, date, "application/json", openai_error_body("no such route"))
+            http.StreamAction.Respond
+        }
+    }
+}

@@ -1,0 +1,24 @@
+namespace codex_video_api
+
+fn status_text(data_dir: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let out = std.bytes.Bytes.with_capacity(160)
+    out.push_str("chatgpt: ")
+    out.push_str(match load_chatgpt(data_dir) {
+        .Some(t) => expiry_text(t.expires_at)
+        .None => "not logged in (./run.sh login)"
+    })
+    out.push_str("\n")
+    out.to_str() ?? ""
+}
+
+fn expiry_text(expires_at: u64) -> str needs { std.sys.Clock } {
+    let left = seconds_left(expires_at)
+    if left == 0 {
+        return "expired or missing"
+    }
+    let hours = left / 3600
+    let minutes = (left % 3600) / 60
+    let out = std.bytes.Bytes.with_capacity(32)
+    out.push_str("valid for ${hours}h ${minutes}m more")
+    out.to_str() ?? ""
+}

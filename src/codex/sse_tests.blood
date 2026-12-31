@@ -1,31 +1,5 @@
 namespace codex_video_api
 
-test "passthrough keeps provider headers and drops hop and auth headers" {
-    assert !is_hop("x-app")
-    assert !is_hop("X-Stainless-Retry-Count")
-    assert is_hop("Authorization")
-    assert is_hop("X-Api-Key")
-    assert is_hop("Connection")
-    assert is_hop("Accept-Encoding")
-    assert is_hop("Host")
-    assert is_hop("X-Forwarded-For")
-}
-
-test "error bodies carry the OpenAI shape" {
-    let o = openai_error_body("bad key")
-    assert o.to_str()? == "{\"error\":{\"message\":\"bad key\",\"type\":\"invalid_request_error\",\"code\":null}}"
-    let esc = openai_error_body("he said \"hi\"")
-    assert esc.to_str()?.contains("\\\"hi\\\"")
-}
-
-test "chatgpt body edit forces streaming and drops limits" {
-    let edited = edit_chatgpt_body(std.bytes.of_str(r#"{"model":"gpt-5.4","input":[],"max_output_tokens":99}"#), "sess-1")?
-    let text = edited.to_str()?
-    assert text.contains("\"stream\":true")
-    assert !text.contains("max_output_tokens")
-    assert text.contains("\"model\":\"gpt-5.4\"")
-}
-
 test "chatgpt completed extraction pulls the response object" {
     let sse = "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"output\":[],\"usage\":{\"input_tokens\":3}}}\n\n"
     let out = extract_completed_response(std.bytes.of_str(sse))

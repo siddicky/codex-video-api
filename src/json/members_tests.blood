@@ -33,4 +33,3 @@ test "remove_member keeps commas balanced in every position" {
     assert remove_member(std.bytes.of_str(r#"{"only":1}"#), "only")?.to_str()? == "{}"
     assert remove_member(std.bytes.of_str(r#"{"a":1}"#), "zz")?.to_str()? == r#"{"a":1}"#
 }
-

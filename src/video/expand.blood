@@ -1,0 +1,34 @@
+namespace codex_video_api
+
+/// Inline video expansion for /v1/responses: an `input_file` block carrying a
+/// base64 data URL is replaced with ffmpeg-extracted PNG frames in the exact
+/// interleaved shape codex CLI sends for frame sequences (wrapped image text,
+/// data-URL input_image, closing text), so the model sees a video the same way
+/// it sees codex exec's `--image` frame lists.
+pub enum VideoError {
+    Failed(str)
+}
+
+/// Replaces every video block with its extracted frames. Frames come from one
+/// ffmpeg pass per video; errors name the failing tool with its stderr.
+pub fn expand_video_inputs(body: [u8]) -> Vec<u8> needs { std.sys.Fs, std.sys.Random, std.sys.Process } fails { VideoError } {
+    let spans = match try video_spans(body) {
+        .Ok(s) => s
+        .Err(_) => fail VideoError.Failed("request body is not valid JSON")
+    }
+    if spans.is_empty() {
+        return body.to_vec()
+    }
+    let out = std.bytes.Bytes.with_capacity(body.len + 1_048_576)
+    let at: u64 = 0
+    let i: u64 = 0
+    while i < spans.len() {
+        let span = spans.get_cloned(i) ?? VideoSpan { start: 0, end: 0, file_data: "" }
+        out.push_bytes(body[at..span.start])
+        out.push_bytes(frame_blocks(body, span)?)
+        at = span.end
+        i += 1
+    }
+    out.push_bytes(body[at..])
+    out.into_vec()
+}

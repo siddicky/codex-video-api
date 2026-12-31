@@ -30,26 +30,63 @@ fn strip_prompt_noise(line: str) -> str {
     out.to_str() ?? ""
 }
 
-/// The query value of `name` in a redirect URL, empty when absent.
+@derive(Copy, Show)
+pub enum RedirectErr {
+    NoCode,
+    StateMismatch,
+}
+
+/// The target of an HTTP request line: the text between its method and its
+/// protocol version.
+pub fn request_target(line: str) -> str {
+    let from: u64 = 0
+    while from < line.len() && line.byte(from) != ' ' {
+        from += 1
+    }
+    if from == line.len() {
+        return ""
+    }
+    from += 1
+    let to = from
+    while to < line.len() && line.byte(to) != ' ' && line.byte(to) != '\r' && line.byte(to) != '\n' {
+        to += 1
+    }
+    line[from..to].clone()
+}
+
+fn ends_value(byte: u8) -> bool {
+    byte == '&' || byte == '#' || byte == ' ' || byte == '\r' || byte == '\n'
+}
+
+/// The query value of the parameter named exactly `name`, empty when absent.
 pub fn query_value(url: str, name: str) -> str {
     let want = "$name="
-    let at = match try url.find(want) {
-        .Ok(i) => i + want.len()
-        .Err(_) => return ""
-    }
-    let rest = url[at..]
-    match try rest.find("&") {
-        .Ok(end) => {
-            let out = std.bytes.Bytes.with_capacity(end)
-            out.push_str(rest[0..end])
-            out.to_str() ?? ""
+    let i: u64 = 0
+    while i < url.len() {
+        if (url.byte(i) == '?' || url.byte(i) == '&') && url[i + 1..].starts_with(want) {
+            let from = i + 1 + want.len()
+            let to = from
+            while to < url.len() && !ends_value(url.byte(to)) {
+                to += 1
+            }
+            return url[from..to].clone()
         }
-        .Err(_) => {
-            let out = std.bytes.Bytes.with_capacity(rest.len())
-            out.push_str(rest)
-            out.to_str() ?? ""
-        }
+        i += 1
     }
+    ""
+}
+
+/// The authorization code of a redirect URL whose `state` is `expected_state`.
+pub fn redirect_code(url: str, expected_state: str) -> str fails { RedirectErr } {
+    let state = query_value(url, "state")
+    if state.is_empty() || state != expected_state {
+        fail RedirectErr.StateMismatch
+    }
+    let code = query_value(url, "code")
+    if code.is_empty() {
+        fail RedirectErr.NoCode
+    }
+    code
 }
 
 fn read_request(conn: std.os.Fd) -> Result<std.bytes.Bytes, std.sys.IoError> needs { std.sys.Net } {

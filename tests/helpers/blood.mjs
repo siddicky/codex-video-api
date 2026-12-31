@@ -14,7 +14,7 @@ function bloodProgram() {
   return existsSync(installed) ? installed : 'blood'
 }
 
-export function runBloodJson(files = []) {
+function bloodRun(files) {
   const run = spawnSync(bloodProgram(), ['test', '--json', ...files], {
     cwd: REPO,
     env: { ...process.env, BLOOD_NO_VERDICT_CACHE: '1' },
@@ -22,18 +22,25 @@ export function runBloodJson(files = []) {
     maxBuffer: 64 * 1024 * 1024,
     timeout: 280_000,
   })
+  const output = [run.error?.message, run.stdout, run.stderr].filter(Boolean).join('\n')
   try {
-    return JSON.parse(run.stdout)
+    return { report: JSON.parse(run.stdout), status: run.status, output }
   } catch {
-    throw new Error([run.error?.message, run.stdout, run.stderr].filter(Boolean).join('\n'))
+    throw new Error(output)
   }
+}
+
+export function runBloodJson(files = []) {
+  return bloodRun(files).report
 }
 
 export function reportBloodTests(files = []) {
   let report
+  let status
+  let output
   let failure
   try {
-    report = runBloodJson(files)
+    ;({ report, status, output } = bloodRun(files))
   } catch (error) {
     failure = error
   }
@@ -44,6 +51,8 @@ export function reportBloodTests(files = []) {
     assert.equal(report.skipped, 0)
     assert.ok(report.executed > 0, 'no Blood test ran')
     assert.equal(report.executed, report.picked)
+    assert.equal(report.choices?.length, report.executed, 'per-test results do not match `executed`')
+    assert.equal(status, 0, output)
   })
 
   for (const { name, observation } of report?.choices ?? []) {

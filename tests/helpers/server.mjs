@@ -1,9 +1,9 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
 import { networkInterfaces, tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
@@ -44,14 +44,15 @@ export function canConnect(host, port) {
   })
 }
 
-function childEnv(port, dataDir, values) {
+function childEnv(values, port, dataDir) {
   const env = { ...process.env }
   for (const name of Object.keys(env)) {
     if (name.startsWith('CODEX_') || name === 'VIDEO') delete env[name]
   }
-  env.CODEX_VIDEO_PORT = String(port)
-  if (dataDir !== null) env.CODEX_VIDEO_DATA_DIR = dataDir
-  return { ...env, ...values }
+  Object.assign(env, values, { CODEX_VIDEO_PORT: String(port) })
+  if (dataDir === null) delete env.CODEX_VIDEO_DATA_DIR
+  else env.CODEX_VIDEO_DATA_DIR = dataDir
+  return env
 }
 
 function signalGroup(pid, signal) {
@@ -66,18 +67,18 @@ function launch(root, args, env) {
   const child = spawn(join(root, 'run.sh'), args, { env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
   const run = { pid: child.pid, stdout: '', stderr: '', exited: false, code: null }
   if (run.pid) liveGroups.add(run.pid)
+  child.once('error', (error) => {
+    run.exited = true
+    run.stderr += error.message
+  })
   for (const stream of ['stdout', 'stderr']) {
-    child[stream].setEncoding('utf8')
-    child[stream].on('data', (text) => (run[stream] += text))
+    child[stream]?.setEncoding('utf8')
+    child[stream]?.on('data', (text) => (run[stream] += text))
   }
   run.closed = new Promise((done) => child.once('close', done))
   child.once('exit', (code) => {
     run.exited = true
     run.code = code
-  })
-  child.once('error', (error) => {
-    run.exited = true
-    run.stderr += error.message
   })
   return run
 }
@@ -123,18 +124,40 @@ function temporaryDataDir() {
   return mkdtempSync(join(tmpdir(), 'codex-video-data-'))
 }
 
+function realPath(path) {
+  return existsSync(path) ? realpathSync.native(path) : join(realPath(dirname(path)), basename(path))
+}
+
+function isolatedDataDir(root, dataDir) {
+  const folder = resolve(root, dataDir ?? join('data', 'api'))
+  const inside = (path) => `${realPath(path)}${sep}`.toLowerCase()
+  if (dataDir === '' || inside(folder).startsWith(inside(join(REPO, 'data', 'api')))) {
+    throw new Error(`a test server must not use the project's data/api: ${JSON.stringify(dataDir)}`)
+  }
+  return dataDir === null ? null : folder
+}
+
+async function begin(env, { root, dataDir, args }) {
+  const session = { run: { stdout: '', stderr: '', exited: true, code: null } }
+  try {
+    session.port = await freePort()
+    if (dataDir === undefined) session.temporary = temporaryDataDir()
+    session.dataDir = isolatedDataDir(root, dataDir === undefined ? session.temporary : dataDir)
+    session.run = launch(root, args, childEnv(env, session.port, session.dataDir))
+  } catch (error) {
+    session.run.stderr = error.message
+  }
+  return session
+}
+
+async function end({ run, port, temporary }, host) {
+  await stopGroup(run, host, port)
+  if (temporary) rmSync(temporary, { recursive: true, force: true })
+}
+
 export async function startServer(env = {}, { dataDir, args = ['serve'], probeHost = '127.0.0.1', root = REPO } = {}) {
-  if (dataDir === null && resolve(root) === REPO) {
-    throw new Error('a server without CODEX_VIDEO_DATA_DIR must run in a copy of the project')
-  }
-  const port = Number(env.CODEX_VIDEO_PORT ?? (await freePort()))
-  const given = dataDir === undefined ? env.CODEX_VIDEO_DATA_DIR : dataDir
-  const folder = given === undefined ? temporaryDataDir() : given
-  const run = launch(root, args, childEnv(port, folder, env))
-  const stop = async () => {
-    await stopGroup(run, probeHost, port)
-    if (given === undefined) rmSync(folder, { recursive: true, force: true })
-  }
+  const session = await begin(env, { root, dataDir, args })
+  const { run, port } = session
   const outcome = await outcomeOf(run, () => healthy(probeHost, port))
   if (outcome !== 'listening') await stopGroup(run, probeHost, port)
   return {
@@ -147,22 +170,20 @@ export async function startServer(env = {}, { dataDir, args = ['serve'], probeHo
       return run.stderr
     },
     port,
-    dataDir: folder,
+    dataDir: session.dataDir,
     url: `http://${probeHost}:${port}`,
-    stop,
+    stop: () => end(session, probeHost),
   }
 }
 
 export async function runCli(args, env = {}) {
-  const port = Number(env.CODEX_VIDEO_PORT ?? (await freePort()))
-  const folder = env.CODEX_VIDEO_DATA_DIR ?? temporaryDataDir()
-  const run = launch(REPO, args, childEnv(port, folder, env))
+  const session = await begin(env, { root: REPO, args })
+  const { run, port } = session
   try {
     const outcome = await outcomeOf(run, () => canConnect('127.0.0.1', port))
     await stopGroup(run, '127.0.0.1', port)
     return { outcome, code: run.code, stdout: run.stdout, stderr: run.stderr }
   } finally {
-    await stopGroup(run, '127.0.0.1', port)
-    if (env.CODEX_VIDEO_DATA_DIR === undefined) rmSync(folder, { recursive: true, force: true })
+    await end(session, '127.0.0.1')
   }
 }

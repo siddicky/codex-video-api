@@ -139,7 +139,11 @@ test('P-2.6 an unreadable video is 400 with the reason from ffmpeg', async () =>
     const reply = await call(server, '/v1/responses', { headers: { 'x-api-key': apiKey(server.dataDir) }, body })
     const message = reply.json.error.message
     const reason = message.split('ffmpeg failed: ')[1] ?? ''
-    const folder = reason.match(/(?:\/private)?\/tmp\/codex-video-[^/\s'":]*(?=\/[^/\s'":]+)/)?.[0]
+    const file = reason
+      .split(/\s+/)
+      .map((word) => word.replace(/^['"]+|['":.,]+$/g, ''))
+      .find((word) => /^(\/private)?\/tmp\/codex-video-[^/]+\/[^/]+$/.test(word))
+    const folder = file && dirname(file)
     try {
       assert.equal(reply.status, 400)
       assert.ok(folder, `no file in a /tmp/codex-video- folder in: ${message}`)

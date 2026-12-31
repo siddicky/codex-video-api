@@ -23,7 +23,7 @@ fn handle_responses(
         return http.StreamAction.Respond
     }
     let raw = req.body_bytes()
-    let expanded: Vec<u8> = match try expand_video_inputs(raw) {
+    let expanded: Vec<u8> = match try expand_video_inputs(raw, "/tmp") {
         .Ok(v) => v
         .Err(VideoError.Failed(msg)) => {
             write_full(mut tx, 400, date, "application/json", openai_error_body("video expansion failed: ${msg}"))

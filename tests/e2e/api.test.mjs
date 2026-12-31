@@ -130,6 +130,42 @@ test('P-2.4 a new api_key file has mode 0600', async () => {
   })
 })
 
+test('P-2.5 server output and error replies never carry the API key or a token', async () => {
+  await withTempDir(async (dataDir) => {
+    const { key, files } = writeOldLogin(dataDir)
+    const { access_token, refresh_token } = JSON.parse(files['chatgpt.json'])
+    const replies = []
+    let server
+    await withServer({ dataDir }, async (started) => {
+      server = started
+      const expect = async (status, path, options) => {
+        const reply = await call(server, path, options)
+        assert.equal(reply.status, status, `${path} -> ${status}`)
+        replies.push(reply)
+        return reply
+      }
+      const health = await expect(200, '/health')
+      assert.ok(health.json.chatgpt.expires_in_s > 0, 'the saved login was not loaded')
+      await expect(404, '/nope', { headers: { 'x-api-key': key } })
+      await expect(401, '/v1/models')
+      await expect(401, '/v1/responses', { headers: { 'x-api-key': 'nope' }, body: '{broken' })
+      await expect(400, '/v1/responses', { headers: { 'x-api-key': key }, body: '{broken' })
+    })
+
+    const captured = {
+      stdout: server.stdout,
+      stderr: server.stderr,
+      'a reply body': replies.map((reply) => JSON.stringify(reply.json)).join('\n'),
+    }
+    for (const [secretName, secret] of Object.entries({ key, access_token, refresh_token })) {
+      assert.ok(secret, `no ${secretName} to scan for`)
+      for (const [place, text] of Object.entries(captured)) {
+        assert.ok(!text.includes(secret), `${place} contains the ${secretName}`)
+      }
+    }
+  })
+})
+
 test('P-2.6 an unreadable video is 400 with the reason from ffmpeg', async () => {
   await withServer({}, async (server) => {
     const body = JSON.stringify({

@@ -1,7 +1,6 @@
 namespace codex_video_api
 
 const VIDEO_FPS_MILLI: u64 = 2_000
-const VIDEO_HEIGHT: u64 = 300
 const VIDEO_MAX_FRAMES: u64 = 64
 
 /// One video -> interleaved frame block JSON, mimicking codex CLI's
@@ -48,18 +47,7 @@ fn frame_blocks(body: [u8], span: VideoSpan) -> Vec<u8> needs { std.sys.Fs, std.
     } else {
         VIDEO_FPS_MILLI
     }
-    let pattern = std.path.join(dir, "f_%03d.png")
-    let vf = "fps=${milli_str(fps_milli)},scale=-2:${VIDEO_HEIGHT}"
-    let script = "ffmpeg -y -loglevel error -i '${inp}' -vf '${vf}' '${pattern}'"
-    let ffmpeg_opt: Option<std.sys.Output> = try run_sh(script)
-    let ffmpeg_out = match ffmpeg_opt {
-        .Some(o) => o
-        .None => fail VideoError.Failed("could not run ffmpeg")
-    }
-    match ffmpeg_out.status {
-        .Code { code: 0 } => ()
-        _ => fail VideoError.Failed("ffmpeg failed: ${ffmpeg_out.stderr.trim()}")
-    }
+    extract_frames(inp, dir, fps_milli)?
     let names_opt: Option<Vec<str>> = try sorted_png_names(dir)
     let names = match names_opt {
         .Some(v) => v

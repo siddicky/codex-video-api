@@ -1,5 +1,7 @@
 namespace codex_video_api
 
+const VIDEO_HEIGHT: u64 = 300
+
 /// Runs one /bin/sh script to completion. The reactor's request workers refuse
 /// `std.sys.Process.run`'s need set, so this goes through `spawn_io` + `close`,
 /// which only needs the shareable Host service.
@@ -85,4 +87,19 @@ fn pad3(v: u64) -> str {
     out.push_byte(d[((v / 10) % 10)])
     out.push_byte(d[(v % 10)])
     out.to_str() ?? "000"
+}
+
+fn extract_frames(inp: str, dir: str, fps_milli: u64) needs { std.sys.Process } fails { VideoError } {
+    let pattern = std.path.join(dir, "f_%03d.png")
+    let vf = "fps=${milli_str(fps_milli)},scale=-2:${VIDEO_HEIGHT}"
+    let script = "ffmpeg -y -loglevel error -i '${inp}' -vf '${vf}' '${pattern}'"
+    let ffmpeg_opt: Option<std.sys.Output> = try run_sh(script)
+    let ffmpeg_out = match ffmpeg_opt {
+        .Some(o) => o
+        .None => fail VideoError.Failed("could not run ffmpeg")
+    }
+    match ffmpeg_out.status {
+        .Code { code: 0 } => ()
+        _ => fail VideoError.Failed("ffmpeg failed: ${ffmpeg_out.stderr.trim()}")
+    }
 }

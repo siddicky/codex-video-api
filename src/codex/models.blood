@@ -1,5 +1,8 @@
 namespace codex_video_api
 
 pub const MODELS_JSON: str = r#"{"object":"list","data":[{"id":"gpt-6.2-sol","object":"model","type":"model","owned_by":"chatgpt"},{"id":"gpt-6.3-astra","object":"model","type":"model","owned_by":"chatgpt"},{"id":"gpt-6-luna","object":"model","type":"model","owned_by":"chatgpt"}]}"#
-pub const CODEX_UA: str = "codex_cli_rs/0.180.0 (Mac OS 15.6.0; arm64) codex-video-api"
 pub const CODEX_ORIGINATOR: str = "codex_cli_rs"
+
+pub fn codex_user_agent(version: str) -> str {
+    "codex_cli_rs/$version (Mac OS 15.6.0; arm64) codex-video-api"
+}

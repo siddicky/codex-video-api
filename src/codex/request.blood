@@ -92,15 +92,15 @@ pub fn build_chatgpt_request(
     session_id: str,
 ) -> http.ClientRequest {
     let h = http.ClientHeaders.new()
+    add_passthrough(mut h, passthrough)
     let _ = try h.set("content-type", "application/json")
     let _ = try h.set("accept", SSE_CONTENT_TYPE)
     let _ = try h.set("authorization", "Bearer ${tokens.access_token}")
     let _ = try h.set("chatgpt-account-id", tokens.account_id)
     let _ = try h.set("originator", CODEX_ORIGINATOR)
     let _ = try h.set("version", cfg.codex_version)
-    let _ = try h.set("user-agent", CODEX_UA)
+    let _ = try h.set("user-agent", codex_user_agent(cfg.codex_version))
     let _ = try h.set("session_id", session_id)
-    add_passthrough(mut h, passthrough)
     http.ClientRequest {
         method: http.Method.Post,
         url: "${cfg.codex_upstream}/backend-api/codex/responses",

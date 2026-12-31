@@ -20,8 +20,8 @@ fn frame_blocks(body: [u8], span: VideoSpan) -> Vec<u8> needs { std.sys.Fs, std.
     if video.is_empty() {
         fail VideoError.Failed("empty video payload")
     }
-    let id = match try uuid_v4() {
-        .Ok(v) => v
+    let id = match try std.Uuid.v4() {
+        .Ok(v) => v.text()
         .Err(_) => fail VideoError.Failed("could not name a temp dir for frames")
     }
     let dir = "/tmp/codex-video-${id}"
@@ -72,9 +72,9 @@ fn frame_blocks(body: [u8], span: VideoSpan) -> Vec<u8> needs { std.sys.Fs, std.
         }
         let at_ms = n * period_ms
         let label = "<image name=[Frame ${n + 1} @ ${ms_text(at_ms)} s] path=\"${name}\">"
-        buf.push_str("{\"type\":\"input_text\",\"text\":\"")
-        json_escape(mut buf, label)
-        buf.push_str("\"},{\"type\":\"input_image\",\"image_url\":\"data:image/png;")
+        buf.push_str("{\"type\":\"input_text\",\"text\":")
+        std.json.push_str(mut buf, label)
+        buf.push_str("},{\"type\":\"input_image\",\"image_url\":\"data:image/png;")
         buf.push_str("base64,")
         buf.push_str(std.enc.base64_str(png, std.enc.Base64.Standard))
         buf.push_str("\"},{\"type\":\"input_text\",\"text\":\"</image>\"}")

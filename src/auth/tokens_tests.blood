@@ -17,33 +17,11 @@ test "jwt_exp_ms reads the exp claim" {
     let payload = std.bytes.of_str(r#"{"exp":1700000000,"email":"x@y.z"}"#)
     let encoded = jwt_b64(payload)
     let token = "eyJhbGciOiJub25lIn0.$encoded.sig"
-    assert jwt_exp_ms(token)? == 1700000000 * 1000
-    assert jwt_exp_ms("not-a-jwt")? == 0
-    assert jwt_exp_ms("a.b")? == 0
+    assert jwt_claims(token).exp_ms == 1700000000 * 1000
+    assert jwt_claims("not-a-jwt").exp_ms == 0
+    assert jwt_claims("a.b").exp_ms == 0
 }
 
 fn jwt_b64(payload: Vec<u8>) -> str {
-    let table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-    let out = std.bytes.Bytes.with_capacity(payload.len() / 3 * 4 + 4)
-    let i: u64 = 0
-    while i + 3 <= payload.len() {
-        let n = (payload[i].to_u64() << 16) | (payload[i + 1].to_u64() << 8) | payload[i + 2].to_u64()
-        out.push_byte(table.byte((n >> 18) & 63))
-        out.push_byte(table.byte((n >> 12) & 63))
-        out.push_byte(table.byte((n >> 6) & 63))
-        out.push_byte(table.byte(n & 63))
-        i += 3
-    }
-    let rest = payload.len() - i
-    if rest == 1 {
-        let n = payload[i].to_u64() << 16
-        out.push_byte(table.byte((n >> 18) & 63))
-        out.push_byte(table.byte((n >> 12) & 63))
-    } else if rest == 2 {
-        let n = (payload[i].to_u64() << 16) | (payload[i + 1].to_u64() << 8)
-        out.push_byte(table.byte((n >> 18) & 63))
-        out.push_byte(table.byte((n >> 12) & 63))
-        out.push_byte(table.byte((n >> 6) & 63))
-    }
-    out.to_str() ?? ""
+    std.enc.base64_str(payload, std.enc.Base64.UrlNoPad)
 }

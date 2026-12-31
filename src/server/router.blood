@@ -1,7 +1,6 @@
 namespace codex_video_api
 
-// The client-facing StreamApp: routes, local-key authentication, body edits,
-// and queueing of streaming work for the serve loop.
+// The client-facing StreamApp: routes and local-key authentication.
 
 pub struct ProxyState {
     pub cfg: Config
@@ -30,14 +29,7 @@ pub layer ProxyApp(state: ProxyState): http.StreamApp needs { std.sys.Fs, std.sy
         close: bool,
         mut tx: std.bytes.Bytes,
     ) -> http.StreamAction {
-        let out: Option<http.StreamAction> = try dispatch_route(state, id, mut req, date, mut tx)
-        match out {
-            .Some(action) => action
-            .None => {
-                write_full(mut tx, 500, date, "application/json", openai_error_body("internal proxy error"))
-                http.StreamAction.Respond
-            }
-        }
+        dispatch_route(state, id, mut req, date, mut tx)
     }
 
     fn on_stream_close(id: http.ConnId, reason: http.StreamCloseReason) {
@@ -54,9 +46,9 @@ fn dispatch_route(
     mut req: http.Request,
     date: [u8],
     mut tx: std.bytes.Bytes,
-) -> http.StreamAction needs { std.sys.Fs, std.sys.Clock, http.Client, std.sys.Random, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad, http.ClientError, std.os.Errno } {
+) -> http.StreamAction needs { std.sys.Fs, std.sys.Clock, http.Client, std.sys.Random, std.sys.Stdio, std.sys.Process } {
     match req.route_id() {
-        ROUTE_RESPONSES => handle_responses(state, id, req, date, mut tx)?
+        ROUTE_RESPONSES => handle_responses(state, id, req, date, mut tx)
         ROUTE_MODELS => {
             if !auth_ok(state, req) {
                 write_full(mut tx, 401, date, "application/json", openai_error_body("invalid x-api-key"))

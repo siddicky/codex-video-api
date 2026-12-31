@@ -30,6 +30,7 @@ fn strip_prompt_noise(line: str) -> str {
     out.to_str() ?? ""
 }
 
+/// The query value of `name` in a redirect URL, empty when absent.
 pub fn query_value(url: str, name: str) -> str {
     let want = "$name="
     let at = match try url.find(want) {

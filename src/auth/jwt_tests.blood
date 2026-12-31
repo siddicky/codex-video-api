@@ -1,0 +1,41 @@
+namespace codex_video_api
+
+fn access_token_with(payload: str) -> str {
+    let encoded = std.enc.base64_str(std.bytes.of_str(payload), std.enc.Base64.UrlNoPad)
+    "eyJhbGciOiJub25lIn0.$encoded.sig"
+}
+
+fn claims_payload(account_id: str) -> str {
+    "{\"exp\":1700000000,\"https://api.openai.com/auth\":{\"chatgpt_account_id\":\"$account_id\"}}"
+}
+
+test "jwt_claims reads expiry and account id at every payload length modulo 3" {
+    let account_ids = ["acct-1", "acct-12", "acct-123"]
+    let remainders = [false, false, false]
+    let i: u64 = 0
+    while i < 3 {
+        let id = account_ids[i]
+        let payload = claims_payload(id)
+        remainders[payload.len() % 3] = true
+        let claims = jwt_claims(access_token_with(payload))
+        assert claims.exp_ms == 1700000000 * 1000
+        assert claims.account_id == id
+        i += 1
+    }
+    assert remainders[0] && remainders[1] && remainders[2]
+}
+
+test "jwt_claims is empty for a token with no payload" {
+    let bare = jwt_claims("eyJhbGciOiJub25lIn0")
+    assert bare.exp_ms == 0
+    assert bare.account_id == ""
+    let empty = jwt_claims("eyJhbGciOiJub25lIn0..sig")
+    assert empty.exp_ms == 0
+    assert empty.account_id == ""
+}
+
+test "jwt_claims is empty for a payload that is not an object" {
+    let claims = jwt_claims(access_token_with("[1700000000,\"acct-1\"]"))
+    assert claims.exp_ms == 0
+    assert claims.account_id == ""
+}

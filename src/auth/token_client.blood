@@ -3,8 +3,8 @@ namespace codex_video_api
 pub const CODEX_CLIENT_ID: str = "app_EMoamEEZ73f0CkXaXp7hrann"
 pub const CODEX_TOKEN_URL: str = "https://auth.openai.com/oauth/token"
 
-/// Tokens returned by one token-endpoint exchange (both providers share the
-/// response shape; `expires_in` is seconds).
+/// Tokens returned by one token-endpoint exchange (`expires_in` is
+/// seconds).
 @derive(std.Json)
 pub struct TokenReply {
     pub access_token: str

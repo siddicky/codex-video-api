@@ -17,7 +17,7 @@ fn handle_responses(
     req: http.Request,
     date: [u8],
     mut tx: std.bytes.Bytes,
-) -> http.StreamAction needs { std.sys.Fs, std.sys.Clock, http.Client, std.sys.Random, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad, http.ClientError, std.os.Errno } {
+) -> http.StreamAction needs { std.sys.Fs, std.sys.Clock, http.Client, std.sys.Random, std.sys.Stdio, std.sys.Process } {
     if !auth_ok(state, req) {
         write_full(mut tx, 401, date, "application/json", openai_error_body("invalid x-api-key"))
         return http.StreamAction.Respond
@@ -60,18 +60,17 @@ fn handle_responses(
     }
 }
 
-/// A non-streaming request answers with one buffered upstream call.
-fn blocking_reply(state: ProxyState, move p: Pending, date: [u8]) -> Reply needs { std.sys.Fs, std.sys.Clock, http.Client, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, http.ClientError, std.os.Errno, std.json.Bad } {
+/// Answers with one buffered upstream call.
+fn blocking_reply(state: ProxyState, move p: Pending, date: [u8]) -> Reply needs { std.sys.Fs, std.sys.Clock, http.Client, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError, http.ClientError } {
     let token_state: TokState = ensure_fresh_chatgpt(state.cfg.data_dir)?
     match token_state {
         TokState.NeedsLogin(cmd) => {
             Reply { status: 503, content_type: "application/json", body: openai_error_body("no valid grant; run `$cmd`") }
         }
         TokState.ChatgptTok(tokens) => {
-            let sid_opt: Option<str> = try uuid_v4()
-            let sid: str = match sid_opt {
-                .Some(s) => s
-                .None => return Reply { status: 502, content_type: "application/json", body: openai_error_body("no randomness for a session id") }
+            let sid: str = match try std.Uuid.v4() {
+                .Ok(id) => id.text()
+                .Err(_) => return Reply { status: 502, content_type: "application/json", body: openai_error_body("no randomness for a session id") }
             }
             let req = build_chatgpt_request(state.cfg, tokens, p.body, p.passthrough, sid)
             let res = http.Client.execute(req)?
@@ -91,34 +90,4 @@ fn content_type_of(res: http.ClientResponse) -> str {
         .Some(v) => v
         .None => "application/json"
     }
-}
-
-/// A fresh UUID v4 from 16 random bytes.
-pub fn uuid_v4() -> str needs { std.sys.Random } fails { std.os.Errno } {
-    let raw = std.sys.Random.bytes(16)?
-    let out = std.bytes.Bytes.with_capacity(36)
-    let i: u64 = 0
-    while i < 16 {
-        if i == 4 || i == 6 || i == 8 || i == 10 {
-            out.push_byte(45)
-        }
-        let b = raw[i]
-        if i == 6 {
-            b = (b & 0x0F) | 0x40
-        }
-        if i == 8 {
-            b = (b & 0x3F) | 0x80
-        }
-        out.push_str(hex2(b))
-        i += 1
-    }
-    out.to_str() ?? ""
-}
-
-fn hex2(b: u8) -> str {
-    let digits = std.bytes.of_str("0123456789abcdef")
-    let out = std.bytes.Bytes.with_capacity(2)
-    out.push_byte(digits[(b >> 4).to_u64()])
-    out.push_byte(digits[(b & 0xF).to_u64()])
-    out.to_str() ?? ""
 }

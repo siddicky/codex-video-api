@@ -1,0 +1,56 @@
+namespace codex_video_api
+
+test "passthrough keeps provider headers and drops hop and auth headers" {
+    assert !is_hop("x-app")
+    assert !is_hop("X-Stainless-Retry-Count")
+    assert is_hop("Authorization")
+    assert is_hop("X-Api-Key")
+    assert is_hop("Connection")
+    assert is_hop("Accept-Encoding")
+    assert is_hop("Host")
+    assert is_hop("X-Forwarded-For")
+}
+
+test "error bodies carry the OpenAI shape" {
+    let o = openai_error_body("bad key")
+    assert o.to_str()? == "{\"error\":{\"message\":\"bad key\",\"type\":\"invalid_request_error\",\"code\":null}}"
+    let esc = openai_error_body("he said \"hi\"")
+    assert esc.to_str()?.contains("\\\"hi\\\"")
+}
+
+test "chatgpt body edit forces streaming and drops limits" {
+    let edited = edit_chatgpt_body(std.bytes.of_str(r#"{"model":"gpt-5.4","input":[],"max_output_tokens":99}"#), "sess-1")?
+    let text = edited.to_str()?
+    assert text.contains("\"stream\":true")
+    assert !text.contains("max_output_tokens")
+    assert text.contains("\"model\":\"gpt-5.4\"")
+}
+
+test "chatgpt completed extraction pulls the response object" {
+    let sse = "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"output\":[],\"usage\":{\"input_tokens\":3}}}\n\n"
+    let out = extract_completed_response(std.bytes.of_str(sse))
+    assert out.len() > 0
+    let text = out.to_str()?
+    assert text.contains("resp_1")
+    assert text.contains("\"usage\"")
+    assert extract_completed_response(std.bytes.of_str("event: other\ndata: {}\n\n")).len() == 0
+}
+
+test "chatgpt completed extraction returns a bare response object from a real stream" {
+    // Shape of a real buffered stream: many events, then the completed event
+    // last, with the stream's trailing blank line after its JSON.
+    let head = "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_early\"}}\n\n"
+    let mid = "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n"
+    let done = "event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":113,\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":3,\"output_tokens\":2}}}\n\n"
+    let stream = "${head}${mid}${done}"
+    let out = extract_completed_response(std.bytes.of_str(stream))
+    let text = out.to_str()?
+    assert text.len() > 0
+    assert text.starts_with("{")
+    assert text.contains("\"id\":\"resp_1\"")
+    assert text.contains("\"status\":\"completed\"")
+    assert !text.contains("response.completed")
+    assert !text.contains("resp_early")
+    assert !text.contains("event:")
+    assert !text.ends_with("\n")
+}

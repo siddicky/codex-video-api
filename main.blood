@@ -1,0 +1,111 @@
+namespace codex_video_api
+
+pub fn main() -> u8 needs { std.sys.Host, std.sys.Net, std.sys.Clock, std.sys.Poll } fails { std.sys.IoError, std.Malformed, std.json.Bad, http.ClientError, http.RouteConflict, std.os.Errno } {
+    provide { std.sys.Host, tls.Unaudited, std.tasks.Tasks = std.tasks.PoolTasks, http.DnsLookup, http.Client.Live } {
+        let args = std.os.args()
+        let cmd: str = match args.get_cloned(0) {
+            .Some(c) => c
+            .None => "serve"
+        }
+        if cmd == "login" {
+            let cfg = load_config()?
+            let outcome = login(cfg.data_dir)?
+            std.sys.Stdio.eprintln(outcome.note)
+            0
+        } else if cmd == "status" {
+            let cfg = load_config()?
+            std.sys.Stdio.eprintln(status_text(cfg.data_dir))
+            0
+        } else {
+            let cfg = load_config()?
+            provide { ProxyApp(ProxyState { cfg: cfg.clone() }) } {
+                serve_loop(cfg)?
+            }
+            0
+        }
+    }
+}
+
+fn status_text(data_dir: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let out = std.bytes.Bytes.with_capacity(160)
+    out.push_str("chatgpt: ")
+    out.push_str(match load_chatgpt(data_dir) {
+        .Some(t) => expiry_text(t.expires_at)
+        .None => "not logged in (./run.sh login)"
+    })
+    out.push_str("\n")
+    out.to_str() ?? ""
+}
+
+fn expiry_text(expires_at: u64) -> str needs { std.sys.Clock } {
+    let left = seconds_left(expires_at)
+    if left == 0 {
+        return "expired or missing"
+    }
+    let hours = left / 3600
+    let minutes = (left % 3600) / 60
+    let out = std.bytes.Bytes.with_capacity(32)
+    out.push_str("valid for ${hours}h ${minutes}m more")
+    out.to_str() ?? ""
+}
+
+fn serve_loop(cfg: Config) needs { std.sys.Net, std.sys.Clock, std.sys.Poll, http.StreamApp } fails { std.sys.IoError, std.Malformed, http.RouteConflict } {
+    let router = http.compile_stream_app()?
+    let ip: std.sys.Ipv4Addr = if cfg.host == "0.0.0.0" {
+        std.sys.Ipv4Addr.UNSPECIFIED
+    } else {
+        std.sys.Ipv4Addr.LOCALHOST
+    }
+    let addr = std.sys.SocketAddr.V4 { ip, port: cfg.port }
+    let listener = std.sys.Net.listen(addr, std.sys.ListenOptions {})?
+    let nb: Option<()> = try std.sys.Net.set_nonblocking(listener, true)
+    if nb is .None {
+        std.sys.Net.close(move listener)?
+        fail std.sys.IoError { kind: std.sys.IoKind.UnexpectedEof, path: "listener" }
+    }
+    let lraw = listener.borrow().raw_fd()
+    let outcome_res: Option<Result<(), std.sys.IoError>> = try run_reactor(lraw, router, cfg)
+    let outcome: Result<(), std.sys.IoError> = match outcome_res {
+        .Some(ok) => ok
+        .None => .Err(std.sys.IoError { kind: std.sys.IoKind.UnexpectedEof, path: "" })
+    }
+    std.sys.Net.close(move listener)?
+    outcome?
+}
+
+fn run_reactor(
+    lraw: i32,
+    router: http.Router,
+    cfg: Config,
+) -> Result<(), std.sys.IoError> needs { http.StreamApp, std.sys.Clock, std.sys.Poll, std.sys.Net } fails { http.RouteConflict, std.json.Bad, std.Malformed, http.ClientError, std.os.Errno, std.sys.IoError } {
+    let opened_r = try http.Reactor.open(http.Config { max_body: 134_217_728 }, lraw, 64)
+    let r: http.Reactor = match opened_r {
+        .Ok(r) => r
+        .Err(e) => return .Err(e)
+    }
+    let t = http.SocketTransport { listener: lraw }
+    let date_cache = http.DateCache.new()
+    let serving = true
+    while serving {
+        let now = date_cache.now()
+        match try r.wait_until(now.ms, .Some(50)) {
+            .Ok(()) => ()
+            .Err(e) => {
+                r.close_sockets(t)
+                return .Err(e)
+            }
+        }
+        match try r.dispatch_stream_service_sockets(t, router, now) {
+            .Ok(()) => ()
+            .Err(e) => {
+                r.close_sockets(t)
+                return .Err(e)
+            }
+        }
+        if r.is_drained() {
+            serving = false
+        }
+    }
+    r.close_sockets(t)
+    .Ok(())
+}

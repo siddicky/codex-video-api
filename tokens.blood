@@ -1,0 +1,131 @@
+namespace codex_video_api
+
+// Token file for the proxy's own ChatGPT grant. It stores unix-ms expiry so
+// `needs_refresh` needs no clock and no parsing at compare time.
+
+@derive(std.Json)
+pub struct ChatgptTokens {
+    pub access_token: str
+    pub refresh_token: str
+    pub account_id: str
+    pub expires_at: u64
+}
+
+pub fn chatgpt_path(data_dir: str) -> str {
+    std.path.join(data_dir, "chatgpt.json")
+}
+
+pub fn load_chatgpt(data_dir: str) -> Option<ChatgptTokens> needs { std.sys.Fs } {
+    let path = chatgpt_path(data_dir)
+    match try std.sys.Fs.exists(path) {
+        .Ok(true) => ()
+        _ => return .None
+    }
+    let text_opt: Option<str> = try std.sys.Fs.read_text(path)
+    let text: str = match text_opt {
+        .Some(t) => t
+        .None => return .None
+    }
+    match try std.json.decode<ChatgptTokens>(text) {
+        .Ok(t) => .Some(t)
+        _ => .None
+    }
+}
+
+pub fn save_chatgpt(move t: ChatgptTokens, data_dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(data_dir)?
+    let text = std.json.encode<ChatgptTokens>(t)
+    std.sys.Fs.write(chatgpt_path(data_dir), std.bytes.of_str(text))?
+}
+
+/// True when the grant is missing, unreadable, or inside `margin_ms` of expiry.
+pub fn needs_refresh(expires_at: u64, now: u64, margin_ms: u64) -> bool {
+    expires_at == 0 || now + margin_ms >= expires_at
+}
+
+fn b64url_val(c: u8) -> u64 {
+    if c >= 65 && c <= 90 {
+        (c - 65).to_u64()
+    } else if c >= 97 && c <= 122 {
+        (c - 97 + 26).to_u64()
+    } else if c >= 48 && c <= 57 {
+        (c - 48 + 52).to_u64()
+    } else if c == 45 {
+        62
+    } else if c == 95 {
+        63
+    } else {
+        0
+    }
+}
+
+pub fn b64url_decode(text: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(text.len / 4 * 3 + 3)
+    let acc: u64 = 0
+    let bits: u64 = 0
+    let i: u64 = 0
+    while i < text.len {
+        let c = text[i]
+        if c == 61 {
+            i = text.len
+        } else {
+            acc = (acc << 6) | b64url_val(c)
+            bits += 6
+            if bits >= 8 {
+                bits -= 8
+                out.push_byte(((acc >> bits) & 0xFF).to_u8())
+            }
+            i += 1
+        }
+    }
+    out.into_vec()
+}
+
+/// The JWT `exp` claim of an access token in unix ms; 0 when unreadable.
+pub fn jwt_exp_ms(access: str) -> u64 fails { std.json.Bad } {
+    let first = match try access.find(".") {
+        .Ok(i) => i
+        .Err(_) => return 0
+    }
+    let rest_at = first + 1
+    if rest_at >= access.len() {
+        return 0
+    }
+    let rest = access[rest_at..]
+    let second = match try rest.find(".") {
+        .Ok(i) => i
+        .Err(_) => return 0
+    }
+    let payload = b64url_decode(rest[0..second])
+    let p = std.json.Pull.new(payload)
+    let kind = match try p.peek_kind() {
+        .Ok(k) => k
+        .Err(_) => return 0
+    }
+    if kind != .Object {
+        return 0
+    }
+    p.enter_object()?
+    let more = true
+    while more {
+        match try p.next_field_key() {
+            .Ok(.Some(raw_key)) => {
+                let is_exp = std.json.key_eq(raw_key, "exp")
+                let raw = match try p.read_raw() {
+                    .Ok(r) => r
+                    .Err(_) => return 0
+                }
+                if is_exp {
+                    let text = raw.to_str() ?? ""
+                    let parsed: Option<u64> = try std.num.parse_u64(text)
+                    match parsed {
+                        .Some(n) => return n * 1000
+                        .None => return 0
+                    }
+                }
+            }
+            _ => more = false
+        }
+    }
+    0
+}

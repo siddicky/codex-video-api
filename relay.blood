@@ -1,0 +1,168 @@
+namespace codex_video_api
+
+// Upstream request building, error shapes, and the buffered reply writer.
+
+pub struct Header {
+    pub name: str
+    pub value: str
+}
+
+pub enum Plan {
+    Chatgpt
+}
+
+pub struct Pending {
+    pub plan: Plan
+    pub body: Vec<u8>
+    pub passthrough: Vec<Header>
+    pub want_stream: bool
+}
+
+const SSE_CONTENT_TYPE: str = "text/event-stream"
+
+/// Header names that never pass through to an upstream.
+fn is_hop(name: str) -> bool {
+    let lower = std.text.ascii_lower_str(name)
+    lower == "connection" || lower == "keep-alive" || lower == "transfer-encoding"
+        || lower == "te" || lower == "trailer" || lower == "upgrade"
+        || lower == "proxy-connection" || lower == "host" || lower == "content-length"
+        || lower == "accept-encoding" || lower == "x-api-key" || lower == "authorization"
+        || lower.starts_with("x-forwarded-") || lower.starts_with("proxy-")
+}
+
+/// Every client header that passes through, in wire order.
+pub fn collect_passthrough(req: http.Request) -> Vec<Header> {
+    let out = Vec.new<Header>()
+    let span = req.head.headers
+    if span.len == 0 {
+        return out
+    }
+    let view: [u8] = req.rx
+    let end = span.off.to_u64() + span.len.to_u64()
+    let line_start = span.off.to_u64()
+    let i = span.off.to_u64()
+    while i < end {
+        if view[i] == 10 {
+            if i > line_start && view[i - 1] == 13 {
+                push_header_line(mut out, view, line_start, i - 1)
+            }
+            line_start = i + 1
+        }
+        i += 1
+    }
+    if end > line_start {
+        push_header_line(mut out, view, line_start, end)
+    }
+    out
+}
+
+fn push_header_line(mut out: Vec<Header>, view: [u8], from: u64, to: u64) {
+    let colon_rel = find_byte(view, from, to, 58)
+    match colon_rel {
+        .None => ()
+        .Some(colon) => {
+            let name_view = view[from..colon]
+            let value_at = colon + 1
+            let value_end = to
+            let name = std.bytes.Bytes.with_capacity(colon - from)
+            name.push_bytes(name_view)
+            let value = std.bytes.Bytes.with_capacity(value_end - value_at)
+            value.push_bytes(view[value_at..value_end])
+            out.push(Header { name: name.to_str() ?? "", value: value.to_str() ?? "" })
+        }
+    }
+}
+
+fn find_byte(view: [u8], from: u64, to: u64, needle: u8) -> Option<u64> {
+    let i = from
+    while i < to {
+        if view[i] == needle {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+fn add_passthrough(mut h: http.ClientHeaders, passthrough: Vec<Header>) {
+    let i: u64 = 0
+    while i < passthrough.len() {
+        let header = passthrough.get_cloned(i) ?? Header { name: "", value: "" }
+        if !is_hop(header.name) {
+            let _ = try h.set(header.name, header.value)
+        }
+        i += 1
+    }
+}
+
+pub fn build_chatgpt_request(
+    cfg: Config,
+    tokens: ChatgptTokens,
+    move body: Vec<u8>,
+    passthrough: Vec<Header>,
+    session_id: str,
+) -> http.ClientRequest {
+    let h = http.ClientHeaders.new()
+    let _ = try h.set("content-type", "application/json")
+    let _ = try h.set("accept", SSE_CONTENT_TYPE)
+    let _ = try h.set("authorization", "Bearer ${tokens.access_token}")
+    let _ = try h.set("chatgpt-account-id", tokens.account_id)
+    let _ = try h.set("originator", CODEX_ORIGINATOR)
+    let _ = try h.set("version", cfg.codex_version)
+    let _ = try h.set("user-agent", CODEX_UA)
+    let _ = try h.set("session_id", session_id)
+    add_passthrough(mut h, passthrough)
+    http.ClientRequest {
+        method: http.Method.Post,
+        url: "${cfg.codex_upstream}/backend-api/codex/responses",
+        headers: h,
+        body: http.ClientBody.Bytes { data: body },
+        max_response_bytes: 67_108_864,
+    }
+}
+
+fn json_escape(mut out: std.bytes.Bytes, text: str) {
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == 34 || c == 92 {
+            out.push_byte(92)
+            out.push_byte(c)
+        } else if c == 10 {
+            out.push_str("\\n")
+        } else if c == 13 {
+            out.push_str("\\r")
+        } else if c == 9 {
+            out.push_str("\\t")
+        } else {
+            out.push_byte(c)
+        }
+        i += 1
+    }
+}
+
+/// A buffered JSON error reply in the OpenAI family's shape.
+pub fn openai_error_body(message: str) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(message.len() + 96)
+    out.push_str("{\"error\":{\"message\":\"")
+    json_escape(mut out, message)
+    out.push_str("\",\"type\":\"invalid_request_error\",\"code\":null}}")
+    out.into_vec()
+}
+
+/// A complete HTTP/1.1 reply written straight into the connection buffer.
+pub fn write_full(
+    mut tx: std.bytes.Bytes,
+    status: u16,
+    date: [u8],
+    content_type: str,
+    body: Vec<u8>,
+) {
+    let w = http.begin_response(mut tx, status, date)
+    if content_type.len() > 0 {
+        let _ = w.header(mut tx, "content-type", content_type)
+    }
+    let b = w.begin_body_sized(mut tx, body.len())
+    tx.push_bytes(body)
+    http.end_response(mut tx, b)
+}

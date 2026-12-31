@@ -1,0 +1,201 @@
+namespace codex_video_api
+
+// The client-facing StreamApp: routes, local-key authentication, body edits,
+// and queueing of streaming work for the serve loop.
+
+pub struct ProxyState {
+    pub cfg: Config
+}
+
+pub struct Reply {
+    pub status: u16
+    pub content_type: str
+    pub body: Vec<u8>
+}
+
+const ROUTE_RESPONSES: u32 = 2
+const ROUTE_MODELS: u32 = 3
+const ROUTE_HEALTH: u32 = 4
+
+fn auth_ok(state: ProxyState, req: http.Request) -> bool {
+    match req.header("x-api-key") {
+        .Some(v) => return v == state.cfg.api_key
+        .None => ()
+    }
+    match req.bearer() {
+        .Some(v) => return v == state.cfg.api_key
+        .None => return false
+    }
+}
+
+pub layer ProxyApp(state: ProxyState): http.StreamApp needs { std.sys.Fs, std.sys.Clock, http.Client, std.sys.Random, std.sys.Net, std.sys.Stdio, std.sys.Process } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add_stream(http.Method.Post, "/v1/responses", ROUTE_RESPONSES)?
+        b.add(http.Method.Get, "/v1/models", ROUTE_MODELS)?
+        b.add(http.Method.Get, "/health", ROUTE_HEALTH)?
+        ()
+    }
+
+    fn check_head(req: http.Request) -> http.HeadVerdict {
+        http.HeadVerdict.Proceed
+    }
+
+    fn handle(
+        id: http.ConnId,
+        mut req: http.Request,
+        date: [u8],
+        close: bool,
+        mut tx: std.bytes.Bytes,
+    ) -> http.StreamAction {
+        let out: Option<http.StreamAction> = try dispatch_route(state, id, mut req, date, mut tx)
+        match out {
+            .Some(action) => action
+            .None => {
+                write_full(mut tx, 500, date, "application/json", openai_error_body("internal proxy error"))
+                http.StreamAction.Respond
+            }
+        }
+    }
+
+    fn on_stream_close(id: http.ConnId, reason: http.StreamCloseReason) {
+    }
+
+    fn on_upgrade_detach(move detached: http.DetachedConn) {
+        detached.close()
+    }
+}
+
+fn dispatch_route(
+    state: ProxyState,
+    id: http.ConnId,
+    mut req: http.Request,
+    date: [u8],
+    mut tx: std.bytes.Bytes,
+) -> http.StreamAction needs { std.sys.Fs, std.sys.Clock, http.Client, std.sys.Random, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad, http.ClientError, std.os.Errno } {
+    match req.route_id() {
+        ROUTE_RESPONSES => handle_responses(state, id, req, date, mut tx)?
+        ROUTE_MODELS => {
+            if !auth_ok(state, req) {
+                write_full(mut tx, 401, date, "application/json", openai_error_body("invalid x-api-key"))
+                return http.StreamAction.Respond
+            }
+            write_full(mut tx, 200, date, "application/json", std.bytes.of_str(MODELS_JSON))
+            http.StreamAction.Respond
+        }
+        ROUTE_HEALTH => {
+            write_full(mut tx, 200, date, "application/json", health_body(state))
+            http.StreamAction.Respond
+        }
+        _ => {
+            write_full(mut tx, 404, date, "application/json", openai_error_body("no such route"))
+            http.StreamAction.Respond
+        }
+    }
+}
+
+fn health_body(state: ProxyState) -> Vec<u8> needs { std.sys.Fs, std.sys.Clock } {
+    let out = std.bytes.Bytes.with_capacity(160)
+    out.push_str("{\"status\":\"ok\"")
+    let chatgpt_exp: u64 = match load_chatgpt(state.cfg.data_dir) {
+        .Some(t) => t.expires_at
+        .None => 0
+    }
+    out.push_str(",\"chatgpt\":{\"expires_in_s\":")
+    out.push_u64(seconds_left(chatgpt_exp))
+    out.push_str("}}")
+    out.into_vec()
+}
+
+fn seconds_left(expires_at: u64) -> u64 needs { std.sys.Clock } {
+    if expires_at == 0 {
+        return 0
+    }
+    let now = std.sys.Clock.now() / 1_000_000
+    if expires_at > now {
+        (expires_at - now) / 1000
+    } else {
+        0
+    }
+}
+
+fn handle_responses(
+    state: ProxyState,
+    id: http.ConnId,
+    req: http.Request,
+    date: [u8],
+    mut tx: std.bytes.Bytes,
+) -> http.StreamAction needs { std.sys.Fs, std.sys.Clock, http.Client, std.sys.Random, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad, http.ClientError, std.os.Errno } {
+    if !auth_ok(state, req) {
+        write_full(mut tx, 401, date, "application/json", openai_error_body("invalid x-api-key"))
+        return http.StreamAction.Respond
+    }
+    let raw = req.body_bytes()
+    let expanded: Vec<u8> = match try expand_video_inputs(raw) {
+        .Ok(v) => v
+        .Err(VideoError.Failed(msg)) => {
+            write_full(mut tx, 400, date, "application/json", openai_error_body("video expansion failed: ${msg}"))
+            return http.StreamAction.Respond
+        }
+    }
+    let body_opt: Option<Vec<u8>> = try edit_chatgpt_body(expanded, "")
+    let body: Vec<u8> = match body_opt {
+        .Some(b) => b
+        .None => {
+            write_full(mut tx, 400, date, "application/json", openai_error_body("request body is not valid JSON"))
+            return http.StreamAction.Respond
+        }
+    }
+    let ws_opt: Option<bool> = try wants_stream(raw, false)
+    let want_stream: bool = match ws_opt {
+        .Some(w) => w
+        .None => {
+            write_full(mut tx, 400, date, "application/json", openai_error_body("request body is not valid JSON"))
+            return http.StreamAction.Respond
+        }
+    }
+    let passthrough = collect_passthrough(req)
+    let rep_opt: Option<Reply> = try blocking_reply(state, Pending { plan: Plan.Chatgpt, body, passthrough, want_stream }, date)
+    match rep_opt {
+        .Some(rep) => {
+            write_full(mut tx, rep.status, date, rep.content_type, rep.body)
+            return http.StreamAction.Respond
+        }
+        .None => {
+            write_full(mut tx, 502, date, "application/json", openai_error_body("the upstream call failed"))
+            return http.StreamAction.Respond
+        }
+    }
+}
+
+/// A non-streaming request answers with one buffered upstream call.
+fn blocking_reply(state: ProxyState, move p: Pending, date: [u8]) -> Reply needs { std.sys.Fs, std.sys.Clock, http.Client, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, http.ClientError, std.os.Errno, std.json.Bad } {
+    let token_state: TokState = ensure_fresh_chatgpt(state.cfg.data_dir)?
+    match token_state {
+        TokState.NeedsLogin(cmd) => {
+            Reply { status: 503, content_type: "application/json", body: openai_error_body("no valid grant; run `$cmd`") }
+        }
+        TokState.ChatgptTok(tokens) => {
+            let sid_opt: Option<str> = try uuid_v4()
+            let sid: str = match sid_opt {
+                .Some(s) => s
+                .None => return Reply { status: 502, content_type: "application/json", body: openai_error_body("no randomness for a session id") }
+            }
+            let req = build_chatgpt_request(state.cfg, tokens, p.body, p.passthrough, sid)
+            let res = http.Client.execute(req)?
+            if res.status == 200 && !p.want_stream {
+                let completed = extract_completed_response(res.body)
+                if completed.len() > 0 {
+                    return Reply { status: 200, content_type: "application/json", body: completed }
+                }
+            }
+            Reply { status: res.status, content_type: content_type_of(res), body: res.body }
+        }
+    }
+}
+
+fn content_type_of(res: http.ClientResponse) -> str {
+    match res.headers.get("content-type") {
+        .Some(v) => v
+        .None => "application/json"
+    }
+}

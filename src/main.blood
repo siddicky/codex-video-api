@@ -8,13 +8,11 @@ pub fn main() -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.Malforme
             .None => "serve"
         }
         if cmd == "login" {
-            let cfg = load_config()?
-            let outcome = login(cfg.data_dir)?
+            let outcome = login(load_data_dir()?)?
             std.sys.Stdio.eprintln(outcome.note)
             0
         } else if cmd == "status" {
-            let cfg = load_config()?
-            std.sys.Stdio.eprintln(status_text(cfg.data_dir))
+            std.sys.Stdio.eprintln(status_text(load_data_dir()?))
             0
         } else {
             let cfg = load_config()?

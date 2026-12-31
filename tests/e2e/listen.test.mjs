@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { canConnect, lanAddress, startServer } from '../helpers/server.mjs'
+import { canConnect, lanAddress, runCli, startServer } from '../helpers/server.mjs'
 
 function requireLanAddress() {
   const address = lanAddress()
@@ -47,20 +47,25 @@ test('P-5.2 unset, empty and localhost listen on 127.0.0.1 only', async () => {
 })
 
 test('P-5.3 a value that is not an address stops the start', async () => {
-  for (const value of ['999.1.1.1', 'example.com']) {
+  for (const value of ['999.1.1.1', 'example.com', '127.0.0.1\nexample.com']) {
     await withServer({ CODEX_VIDEO_HOST: value }, {}, async (server) => {
       assert.equal(server.outcome, 'exited', `${value} ${server.stderr}`)
       assert.equal(server.code, 1, server.stderr)
-      const lines = server.stderr.split('\n').filter((line) => line.includes('CODEX_VIDEO_HOST'))
-      assert.equal(lines.length, 1, server.stderr)
-      assert.ok(lines[0].includes(value), server.stderr)
+      const expected = `CODEX_VIDEO_HOST is not an IPv4 address or localhost: ${JSON.stringify(value)}\n`
+      assert.equal(server.stderr, expected)
       assert.equal(await canConnect('127.0.0.1', server.port), false)
       assert.equal(existsSync(join(server.dataDir, 'api_key')), false)
     })
   }
 })
 
-test('P-5.4 0.0.0.0 answers on 127.0.0.1 and on the network address', async () => {
+test('P-5.3 status runs with a value that is not an address', async () => {
+  const result = await runCli(['status'], { CODEX_VIDEO_HOST: '999.1.1.1' })
+  assert.equal(result.outcome, 'exited', result.stderr)
+  assert.equal(result.code, 0, result.stderr)
+})
+
+test('P-5.40.0.0.0 answers on 127.0.0.1 and on the network address', async () => {
   const lan = requireLanAddress()
   await withServer({ CODEX_VIDEO_HOST: '0.0.0.0' }, {}, async (server) => {
     assert.equal(server.outcome, 'listening', server.stderr)

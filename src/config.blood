@@ -71,7 +71,7 @@ fn parse_listen_host(text: str) -> std.sys.Ipv4Addr fails { std.Malformed } {
 }
 
 fn refuse_listen_host(text: str) -> std.sys.Ipv4Addr needs { std.sys.Stdio, std.sys.Process } {
-    std.sys.Stdio.eprintln("CODEX_VIDEO_HOST is not an IPv4 address or localhost: ${text}")
+    std.sys.Stdio.eprintln("CODEX_VIDEO_HOST is not an IPv4 address or localhost: ${std.json.encode(text)}")
     std.sys.Process.exit(1)
     std.sys.Ipv4Addr.LOCALHOST
 }
@@ -81,10 +81,16 @@ fn listen_host() -> std.sys.Ipv4Addr needs { std.sys.Env, std.sys.Stdio, std.sys
     parse_listen_host(text) ?? refuse_listen_host(text)
 }
 
+pub fn load_data_dir() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.os.Errno } {
+    let data_dir = env_or("CODEX_VIDEO_DATA_DIR", "data/api")
+    let _key = load_or_make_key(data_dir)?
+    data_dir
+}
+
 pub fn load_config() -> Config needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.os.Errno } {
     let port = env_u64("CODEX_VIDEO_PORT", 54650)
     let host = listen_host()
-    let data_dir = env_or("CODEX_VIDEO_DATA_DIR", "data/api")
+    let data_dir = load_data_dir()?
     Config {
         port: port.to_u16(),
         host: host,

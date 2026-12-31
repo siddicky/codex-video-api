@@ -1,0 +1,46 @@
+namespace codex_video_api
+
+// PKCE login for the proxy's own ChatGPT (Codex) grant. Nothing
+// here reads or writes clauth or Codex credential files.
+
+pub const CODEX_AUTHORIZE_URL: str = "https://auth.openai.com/oauth/authorize"
+
+pub struct LoginOutcome {
+    pub chatgpt: Option<ChatgptTokens>
+    pub note: str
+}
+
+/// Interactive ChatGPT login. Prints the authorize URL, waits for the loopback
+/// redirect (falling back to a pasted URL), exchanges the code, saves the
+/// tokens, and returns the stored record.
+pub fn login(data_dir: str) -> LoginOutcome needs { std.sys.Net, std.sys.Stdio, std.sys.Random, std.sys.Clock, http.Client, std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.os.Errno } {
+    let verifier = pkce_verifier()?
+    let challenge = pkce_challenge(verifier)
+    let state = state_param(verifier)
+    let url = "${CODEX_AUTHORIZE_URL}?response_type=code&client_id=${CODEX_CLIENT_ID}&redirect_uri=${CODEX_REDIRECT}&scope=openid%20profile%20email%20offline_access%20api.connectors.read%20api.connectors.invoke&state=${state}&code_challenge=${challenge}&code_challenge_method=S256&id_token_add_organizations=true&codex_cli_simplified_flow=true&originator=${CODEX_ORIGINATOR}"
+    std.sys.Stdio.eprintln("Open this URL to log in to ChatGPT:")
+    std.sys.Stdio.eprintln(url)
+    let redirect = wait_for_redirect(1455)?
+    let code = query_value(redirect, "code")
+    let code_final: str = if code.len() > 0 {
+        code
+    } else {
+        query_value(prompt_paste()?, "code")
+    }
+    match exchange_chatgpt(code_final, verifier) {
+        .Ok(reply) => {
+            let now = std.sys.Clock.now() / 1_000_000
+            let access = reply.access_token.clone()
+            let tokens = ChatgptTokens {
+                access_token: access.clone(),
+                refresh_token: reply.refresh_token.clone(),
+                account_id: chatgpt_account_id(access),
+                expires_at: now + reply.expires_in * 1000,
+            }
+            let out = LoginOutcome { chatgpt: .Some(tokens.clone()), note: "chatgpt tokens saved" }
+            save_chatgpt(tokens, data_dir)?
+            out
+        }
+        .Err(e) => LoginOutcome { chatgpt: .None, note: "chatgpt login failed: $e" }
+    }
+}

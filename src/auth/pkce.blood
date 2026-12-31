@@ -1,0 +1,47 @@
+namespace codex_video_api
+
+const B64URL: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+fn b64url_encode(raw: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity((raw.len + 2) / 3 * 4)
+    let i: u64 = 0
+    while i + 3 <= raw.len {
+        let n = (raw[i].to_u64() << 16) | (raw[i + 1].to_u64() << 8) | raw[i + 2].to_u64()
+        out.push_byte(B64URL.byte((n >> 18) & 63))
+        out.push_byte(B64URL.byte((n >> 12) & 63))
+        out.push_byte(B64URL.byte((n >> 6) & 63))
+        out.push_byte(B64URL.byte(n & 63))
+        i += 3
+    }
+    let rest = raw.len - i
+    if rest == 1 {
+        let n = raw[i].to_u64() << 16
+        out.push_byte(B64URL.byte((n >> 18) & 63))
+        out.push_byte(B64URL.byte((n >> 12) & 63))
+    } else if rest == 2 {
+        let n = (raw[i].to_u64() << 16) | (raw[i + 1].to_u64() << 8)
+        out.push_byte(B64URL.byte((n >> 18) & 63))
+        out.push_byte(B64URL.byte((n >> 12) & 63))
+        out.push_byte(B64URL.byte((n >> 6) & 63))
+    }
+    out.to_str() ?? ""
+}
+
+/// The PKCE code verifier: 64 random bytes, base64url without padding.
+pub fn pkce_verifier() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let raw = std.sys.Random.bytes(64)?
+    b64url_encode(raw)
+}
+
+fn pkce_challenge(verifier: str) -> str {
+    b64url_encode(std.crypto.sha256(std.bytes.of_str(verifier)))
+}
+
+/// The query value of `name` in a redirect URL, empty when absent.
+fn state_param(verifier: str) -> str {
+    let digest = std.crypto.sha256(std.bytes.of_str("s:$verifier"))
+    let enc = b64url_encode(digest)
+    let cut = std.bytes.Bytes.with_capacity(16)
+    cut.push_str(enc[0..16])
+    cut.to_str() ?? ""
+}

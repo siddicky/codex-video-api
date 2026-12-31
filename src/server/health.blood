@@ -1,0 +1,26 @@
+namespace codex_video_api
+
+fn health_body(state: ProxyState) -> Vec<u8> needs { std.sys.Fs, std.sys.Clock } {
+    let out = std.bytes.Bytes.with_capacity(160)
+    out.push_str("{\"status\":\"ok\"")
+    let chatgpt_exp: u64 = match load_chatgpt(state.cfg.data_dir) {
+        .Some(t) => t.expires_at
+        .None => 0
+    }
+    out.push_str(",\"chatgpt\":{\"expires_in_s\":")
+    out.push_u64(seconds_left(chatgpt_exp))
+    out.push_str("}}")
+    out.into_vec()
+}
+
+fn seconds_left(expires_at: u64) -> u64 needs { std.sys.Clock } {
+    if expires_at == 0 {
+        return 0
+    }
+    let now = std.sys.Clock.now() / 1_000_000
+    if expires_at > now {
+        (expires_at - now) / 1000
+    } else {
+        0
+    }
+}

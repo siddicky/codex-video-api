@@ -1,0 +1,46 @@
+namespace codex_video_api
+
+// /v1/responses: the Codex backend only accepts streamed calls, so upstream is
+// always `stream: true`; output caps are dropped (the backend rejects them).
+
+pub fn edit_chatgpt_body(body: [u8], session_id: str) -> Vec<u8> fails { std.json.Bad } {
+    let a = remove_member(body, "max_output_tokens")?
+    let b = remove_member(a, "max_completion_tokens")?
+    let c = set_member(b, "stream", "true")?
+    if session_id.len() > 0 {
+        let quoted = std.bytes.Bytes.with_capacity(session_id.len() + 2)
+        quoted.push_str("\"$session_id\"")
+        set_member(c, "session_id", quoted.to_str() ?? "")?
+    } else {
+        c
+    }
+}
+
+/// Whether the client asked for a streamed answer (`stream` member, default
+/// false when absent, as in the OpenAI Responses API).
+pub fn wants_stream(body: [u8], default_stream: bool) -> bool fails { std.json.Bad } {
+    let p = std.json.Pull.new(body)
+    let kind = match try p.peek_kind() {
+        .Ok(k) => k
+        .Err(_) => return default_stream
+    }
+    if kind != .Object {
+        return default_stream
+    }
+    p.enter_object()?
+    let more = true
+    while more {
+        match try p.next_field_key() {
+            .Ok(.Some(raw_key)) => {
+                let is_stream = std.json.key_eq(raw_key, "stream")
+                let raw = p.read_raw()?
+                if is_stream {
+                    let text = raw.to_str() ?? ""
+                    return text == "true"
+                }
+            }
+            _ => more = false
+        }
+    }
+    default_stream
+}

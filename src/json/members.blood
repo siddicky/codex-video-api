@@ -124,4 +124,3 @@ fn str_value_at(body: [u8], at: u64) -> str fails { std.json.Bad } {
     if p.peek_kind()? != .Str { return "" }
     p.read_str()?
 }
-

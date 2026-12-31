@@ -1,0 +1,138 @@
+namespace codex_video_api
+
+pub struct VideoSpan {
+    start: u64
+    end: u64
+    file_data: str
+}
+
+/// Every `input_file` video block in the body's top-level `input` array, as
+/// byte spans plus the raw data URL.
+fn video_spans(body: [u8]) -> Vec<VideoSpan> fails { std.json.Bad } {
+    let out = Vec.new<VideoSpan>()
+    let p = std.json.Pull.new(body)
+    if p.peek_kind()? != .Object {
+        return out
+    }
+    p.enter_object()?
+    let more = true
+    while more {
+        match p.next_field_key()? {
+            .Some(raw_key) => {
+                let is_input = std.json.key_eq(raw_key, "input")
+                let raw = p.read_raw()?
+                if is_input {
+                    let value_at = p.offset() - raw.len
+                    scan_input_array(body, value_at, mut out)?
+                }
+            }
+            .None => more = false
+        }
+    }
+    out
+}
+
+fn scan_input_array(body: [u8], at: u64, mut out: Vec<VideoSpan>) fails { std.json.Bad } {
+    let p = std.json.Pull.new(body[at..])
+    if p.peek_kind()? != .Array {
+        return
+    }
+    p.enter_array()?
+    let more = true
+    while more {
+        match p.next_elem_kind()? {
+            .Some(kind) => {
+                if kind == .Object {
+                    let item_start = at + p.offset()
+                    scan_item_content(body, item_start, mut out)?
+                    let _ = p.read_raw()?
+                } else {
+                    let _ = p.read_raw()?
+                }
+            }
+            .None => more = false
+        }
+    }
+}
+
+fn scan_item_content(body: [u8], at: u64, mut out: Vec<VideoSpan>) fails { std.json.Bad } {
+    let p = std.json.Pull.new(body[at..])
+    if p.peek_kind()? != .Object {
+        return
+    }
+    p.enter_object()?
+    let more = true
+    while more {
+        match p.next_field_key()? {
+            .Some(raw_key) => {
+                let is_content = std.json.key_eq(raw_key, "content")
+                let raw = p.read_raw()?
+                if is_content {
+                    let value_at = at + p.offset() - raw.len
+                    scan_blocks(body, value_at, mut out)?
+                }
+            }
+            .None => more = false
+        }
+    }
+}
+
+fn scan_blocks(body: [u8], at: u64, mut out: Vec<VideoSpan>) fails { std.json.Bad } {
+    let p = std.json.Pull.new(body[at..])
+    if p.peek_kind()? != .Array {
+        return
+    }
+    p.enter_array()?
+    let more = true
+    while more {
+        match p.next_elem_kind()? {
+            .Some(kind) => {
+                if kind == .Object {
+                    let block_start = at + p.offset()
+                    match video_block_span(body, block_start)? {
+                        .Some(span) => out.push(span)
+                        .None => ()
+                    }
+                    let _ = p.read_raw()?
+                } else {
+                    let _ = p.read_raw()?
+                }
+            }
+            .None => more = false
+        }
+    }
+}
+
+fn video_block_span(body: [u8], at: u64) -> Option<VideoSpan> fails { std.json.Bad } {
+    let p = std.json.Pull.new(body[at..])
+    if p.peek_kind()? != .Object {
+        return .None
+    }
+    p.enter_object()?
+    let is_file = false
+    let file_data = ""
+    let more = true
+    while more {
+        match p.next_field_key()? {
+            .Some(raw_key) => {
+                let is_type = std.json.key_eq(raw_key, "type")
+                let is_fd = std.json.key_eq(raw_key, "file_data")
+                let raw = p.read_raw()?
+                let value_at = at + p.offset() - raw.len
+                if is_type {
+                    if str_value_at(body, value_at)? == "input_file" {
+                        is_file = true
+                    }
+                } else if is_fd {
+                    file_data = str_value_at(body, value_at)?
+                }
+            }
+            .None => more = false
+        }
+    }
+    if is_file && file_data.starts_with("data:video/") {
+        .Some(VideoSpan { start: at, end: at + p.offset(), file_data })
+    } else {
+        .None
+    }
+}

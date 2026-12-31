@@ -1,0 +1,48 @@
+namespace codex_video_api
+
+test "video: body without videos is returned unchanged" {
+    provide { std.sys.Host } {
+        let body = std.bytes.of_str("{\"input\":[{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"hi\"}]}]}")
+        let out = expand_video_inputs(body)?
+        assert out.len() == body.len()
+    }
+}
+
+test "video: a clip whose duration has a fraction expands to 2 frames per second" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("codex-video-test")?
+        defer {
+            dir.close_quiet()
+        }
+        let src = dir.join("clip.mp4")?
+        // 3 s at 30 fps: ffprobe reports 3.000000, and a 2.5 s clip reports 2.500000.
+        let made = run_sh("ffmpeg -y -loglevel error -f lavfi -i testsrc=duration=2.5:size=64x64:rate=30 -pix_fmt yuv420p '${src}'")?
+        match made.status {
+            .Code { code: 0 } => ()
+            _ => fail VideoError.Failed("ffmpeg could not make the test clip")
+        }
+        let clip: Vec<u8> = std.sys.Fs.read(src)?
+        let b64 = std.enc.base64_str(clip, std.enc.Base64.Standard)
+        let body = std.bytes.Bytes.with_capacity(b64.len() + 200)
+        body.push_str("{\"model\":\"m\",\"input\":[{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_file\",\"file_data\":\"data:video/mp4;base64,")
+        body.push_str(b64)
+        body.push_str("\"}]}]}")
+        let out: Vec<u8> = expand_video_inputs(body.into_vec())?
+        let text = std.text.from_utf8(out)?
+        // 2.5 s at 2 fps is 5 frames; before the fix the duration read as 2500 s and gave 1.
+        assert count_occurrences(text, "input_image") == 5
+        assert count_occurrences(text, "input_file") == 0
+    }
+}
+
+priv fn count_occurrences(text: str, needle: str) -> u64 {
+    let i: u64 = 0
+    let n: u64 = 0
+    while i + needle.len() <= text.len() {
+        if text[i..i + needle.len()] == needle {
+            n += 1
+        }
+        i += 1
+    }
+    n
+}

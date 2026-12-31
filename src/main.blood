@@ -1,0 +1,27 @@
+namespace codex_video_api
+
+pub fn main() -> u8 needs { std.sys.Host, std.sys.Net, std.sys.Clock, std.sys.Poll } fails { std.sys.IoError, std.Malformed, std.json.Bad, http.ClientError, http.RouteConflict, std.os.Errno } {
+    provide { std.sys.Host, tls.Unaudited, std.tasks.Tasks = std.tasks.PoolTasks, http.DnsLookup, http.Client.Live } {
+        let args = std.os.args()
+        let cmd: str = match args.get_cloned(0) {
+            .Some(c) => c
+            .None => "serve"
+        }
+        if cmd == "login" {
+            let cfg = load_config()?
+            let outcome = login(cfg.data_dir)?
+            std.sys.Stdio.eprintln(outcome.note)
+            0
+        } else if cmd == "status" {
+            let cfg = load_config()?
+            std.sys.Stdio.eprintln(status_text(cfg.data_dir))
+            0
+        } else {
+            let cfg = load_config()?
+            provide { ProxyApp(ProxyState { cfg: cfg.clone() }) } {
+                serve_loop(cfg)?
+            }
+            0
+        }
+    }
+}

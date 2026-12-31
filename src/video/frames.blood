@@ -1,0 +1,128 @@
+namespace codex_video_api
+
+const VIDEO_FPS_MILLI: u64 = 2_000
+const VIDEO_MAX_FRAMES: u64 = 64
+
+/// One video -> interleaved frame block JSON, mimicking codex CLI's
+/// `<image ...>` wrapping around each data-URL frame.
+fn frame_blocks(body: [u8], span: VideoSpan) -> Vec<u8> needs { std.sys.Fs, std.sys.Random, std.sys.Process } fails { VideoError } {
+    let marker = ";base64,"
+    let pos = match try span.file_data.find(marker) {
+        .Ok(p) => p
+        .Err(_) => fail VideoError.Failed("file_data is not a base64 data URL")
+    }
+    let mime = span.file_data[5..pos]
+    let b64 = span.file_data[pos + marker.len()..]
+    let video = match try std.enc.base64_decode_vec(std.bytes.of_str(b64), std.enc.Base64.Standard) {
+        .Ok(v) => v
+        .Err(_) => fail VideoError.Failed("file_data base64 does not decode")
+    }
+    if video.is_empty() {
+        fail VideoError.Failed("empty video payload")
+    }
+    let id = match try uuid_v4() {
+        .Ok(v) => v
+        .Err(_) => fail VideoError.Failed("could not name a temp dir for frames")
+    }
+    let dir = "/tmp/codex-video-${id}"
+    let made: Option<()> = try std.sys.Fs.make_dir_all(dir)
+    match made {
+        .Some(_) => ()
+        .None => fail VideoError.Failed("could not create a temp dir for frames")
+    }
+    let inp = std.path.join(dir, "in.${mime_ext(mime)}")
+    let wrote: Option<()> = try std.sys.Fs.write(inp, video)
+    match wrote {
+        .Some(_) => ()
+        .None => fail VideoError.Failed("could not write the video to a temp file")
+    }
+    let dur_ms = probe_duration_ms(inp)
+    let fps_milli: u64 = if dur_ms > 0 {
+        let full = VIDEO_MAX_FRAMES * 1_000 * 1_000 / dur_ms
+        if full < VIDEO_FPS_MILLI {
+            full
+        } else {
+            VIDEO_FPS_MILLI
+        }
+    } else {
+        VIDEO_FPS_MILLI
+    }
+    extract_frames(inp, dir, fps_milli)?
+    let names_opt: Option<Vec<str>> = try sorted_png_names(dir)
+    let names = match names_opt {
+        .Some(v) => v
+        .None => fail VideoError.Failed("could not list the extracted frames")
+    }
+    if names.is_empty() {
+        fail VideoError.Failed("ffmpeg produced no frames")
+    }
+    let period_ms: u64 = if dur_ms > 0 {
+        dur_ms / names.len()
+    } else {
+        1_000 / (fps_milli / 1_000)
+    }
+    let buf = std.bytes.Bytes.with_capacity(names.len() * 200_000)
+    let n: u64 = 0
+    while n < names.len() {
+        let name = names.get_cloned(n) ?? "frame_001.png"
+        let png_opt: Option<Vec<u8>> = try std.sys.Fs.read(std.path.join(dir, name))
+        let png = match png_opt {
+            .Some(v) => v
+            .None => fail VideoError.Failed("could not read an extracted frame")
+        }
+        let at_ms = n * period_ms
+        let label = "<image name=[Frame ${n + 1} @ ${ms_text(at_ms)} s] path=\"${name}\">"
+        buf.push_str("{\"type\":\"input_text\",\"text\":\"")
+        json_escape(mut buf, label)
+        buf.push_str("\"},{\"type\":\"input_image\",\"image_url\":\"data:image/png;")
+        buf.push_str("base64,")
+        buf.push_str(std.enc.base64_str(png, std.enc.Base64.Standard))
+        buf.push_str("\"},{\"type\":\"input_text\",\"text\":\"</image>\"}")
+        if n + 1 < names.len() {
+            buf.push_str(",")
+        }
+        n += 1
+    }
+    // Frames are all in `buf` now; only then is the temp dir safe to remove.
+    // A failed cleanup must not fail a request whose frames are already read.
+    let cleanup: Option<std.sys.Output> = try run_sh("rm -rf '${dir}'")
+    match cleanup {
+        .Some(_) => ()
+        .None => ()
+    }
+    buf.into_vec()
+}
+
+/// Milliseconds as "0.53" style seconds text for frame labels.
+fn ms_text(ms: u64) -> str {
+    "${ms / 1_000}.${pad2((ms % 1_000) / 10)}"
+}
+
+fn pad2(v: u64) -> str {
+    let d = std.bytes.of_str("0123456789")
+    let out = std.bytes.Bytes.with_capacity(2)
+    out.push_byte(d[((v / 10) % 10)])
+    out.push_byte(d[(v % 10)])
+    out.to_str() ?? "00"
+}
+
+fn sorted_png_names(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let entries = std.sys.Fs.list(dir)?
+    let names = Vec.new<str>()
+    let i: u64 = 0
+    while i < entries.len() {
+        let e = entries.get_cloned(i)
+        match e {
+            .Some(entry) => {
+                let name = entry.name
+                if name.ends_with(".png") {
+                    names.push(name)
+                }
+            }
+            .None => ()
+        }
+        i += 1
+    }
+    names.sort()
+    names
+}

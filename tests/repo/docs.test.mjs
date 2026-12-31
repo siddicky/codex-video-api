@@ -96,7 +96,6 @@ async function requestsSentBy(script, clip, key) {
         http_proxy: proxy,
         https_proxy: proxy,
         all_proxy: proxy,
-        no_proxy: '127.0.0.1',
       },
       stdio: ['ignore', 'ignore', 'pipe'],
       timeout: 30_000,

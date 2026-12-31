@@ -42,15 +42,15 @@ Headers:
 
 - The server sets `content-type`, `accept`, `authorization`, `chatgpt-account-id`, `originator`, `version`, `user-agent` and `session_id` itself. Its values win over the client's.
 - These client headers are not passed on: `x-api-key`, `authorization`, `host`, `content-length`, `accept-encoding`, `connection`, `keep-alive`, `transfer-encoding`, `te`, `trailer`, `upgrade`, and those that start with `proxy-` or `x-forwarded-`.
-- Other client headers with a valid value, `cookie` included, are passed on to Codex by name. A repeated client header is sent once, with its last valid value.
+- Other client headers, `cookie` included, are passed on to Codex by name. A repeated header is sent once.
 
 ## Replies
 
 Without `"stream": true`, when Codex answers 200, the server returns, as JSON, the `response` member of the first event in the SSE text that holds the exact text `"type":"response.completed"`. If the server finds no such event, or cannot read a `response` member from it, you get the SSE text as it is.
 
-With `"stream": true` a successful reply is SSE, and all of it arrives only once the model has finished.
+With `"stream": true` a successful reply is SSE, and all of it arrives only once the model has finished. The server passes on what Codex sent and does not check that it is SSE.
 
-A reply from Codex that is not 200 is passed on with its own status, content type and body, with or without `"stream": true`.
+For a reply from Codex that is not 200, the status and body are passed on, and the content type too, or `application/json` when Codex names none. This holds with or without `"stream": true`.
 
 ## Errors
 

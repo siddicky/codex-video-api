@@ -35,7 +35,7 @@ With the server running, ask about `clip.mp4`. The body goes through a pipe beca
   printf '{"type":"input_file","filename":"clip.mp4","file_data":"data:video/mp4;base64,'
   base64 < clip.mp4 | tr -d '\n'
   printf '"},{"type":"input_text","text":"Describe what happens in this video."}]}]}'
-} | curl -s http://127.0.0.1:54650/v1/responses \
+} | curl -s --noproxy 127.0.0.1 http://127.0.0.1:54650/v1/responses \
   -H @/dev/fd/3 \
   -H "content-type: application/json" \
   --data-binary @- 3<<KEY
@@ -43,13 +43,13 @@ x-api-key: $(cat data/api/api_key)
 KEY
 ```
 
-The key header goes to curl on file descriptor 3, so the key stays out of the process list.
+The key header goes to curl on file descriptor 3, so the key stays out of the process list, and the request does not go through a proxy.
 
 Without `"stream": true` a successful reply is the JSON `response` that Codex produced. If the server cannot take it out of what Codex sent, you get the SSE text as it is.
 
-With `"stream": true` a successful reply is SSE, and all of it arrives only once the model has finished. Either way, give your client a timeout of several minutes.
+With `"stream": true` a successful reply is SSE, and all of it arrives only once the model has finished. The server passes on what Codex sent and does not check that it is SSE. Either way, give your client a timeout of several minutes.
 
-The server's errors that [docs/api.md](docs/api.md#errors) lists in its table are JSON. A reply from Codex that is not 200 is passed on with its own status, content type and body, with or without `"stream": true`.
+The server's errors that [docs/api.md](docs/api.md#errors) lists in its table are JSON. A reply from Codex that is not 200 is [passed on](docs/api.md#replies).
 
 ## Documentation
 

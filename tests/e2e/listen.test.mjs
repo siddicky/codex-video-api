@@ -65,7 +65,7 @@ test('P-5.3 status runs with a value that is not an address', async () => {
   assert.equal(result.code, 0, result.stderr)
 })
 
-test('P-5.40.0.0.0 answers on 127.0.0.1 and on the network address', async () => {
+test('P-5.4 0.0.0.0 answers on 127.0.0.1 and on the network address', async () => {
   const lan = requireLanAddress()
   await withServer({ CODEX_VIDEO_HOST: '0.0.0.0' }, {}, async (server) => {
     assert.equal(server.outcome, 'listening', server.stderr)

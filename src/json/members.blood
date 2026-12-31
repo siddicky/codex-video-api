@@ -2,7 +2,7 @@ namespace codex_video_api
 
 /// Byte-level edits of top-level JSON object members. The rest of the body is
 /// forwarded exactly as the client sent it, so nothing but the edited member
-/// moves and client prompt-cache breakpoints keep their bytes.
+/// moves.
 @derive(Copy)
 pub struct MemberSpan {
     start: u64
@@ -28,10 +28,10 @@ fn is_ws(b: u8) -> bool {
 }
 
 /// The byte span of the top-level member `key`, from just after the previous
-/// member's value (or just after `{`) through its value and, when another
-/// member follows, the comma after it. Removing or replacing that span keeps
-/// the object's commas balanced. None when `body` is not an object or the
-/// member is absent.
+/// member's value (or just after `{`) through its value and, when it is the
+/// first member and another follows, the comma after it. Removing or replacing
+/// that span keeps the object's commas balanced. None when `body` is not an
+/// object or the member is absent.
 fn member_span(body: [u8], key: str) -> Option<MemberSpan> fails { std.json.Bad } {
     let p = std.json.Pull.new(body)
     if p.peek_kind()? != .Object { return .None }

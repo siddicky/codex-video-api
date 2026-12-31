@@ -19,7 +19,7 @@ fn is_hop(name: str) -> bool {
         || lower.starts_with("x-forwarded-") || lower.starts_with("proxy-")
 }
 
-/// Every client header that passes through, in wire order.
+/// Every client header, in wire order, hop-by-hop ones included.
 pub fn collect_passthrough(req: http.Request) -> Vec<Header> {
     let out = Vec.new<Header>()
     let span = req.head.headers

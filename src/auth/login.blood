@@ -52,13 +52,25 @@ pub fn finish_login(request_line: str, state: str, verifier: str, data_dir: str)
                 expires_at: now + reply.expires_in * 1000,
             }
             let out = LoginOutcome { chatgpt: .Some(tokens.clone()), note: "chatgpt tokens saved" }
+            let wanted = std.json.encode<ChatgptTokens>(tokens.clone())
             match try save_chatgpt(tokens, data_dir) {
                 .Ok(_) => out
-                .Err(_) => login_failed("the login could not be saved")
+                .Err(_) => if token_file_holds(wanted, data_dir) {
+                    out
+                } else {
+                    login_failed("the login could not be saved")
+                }
             }
         }
         .Err(RefreshErr.InvalidGrant) => login_failed("the token endpoint rejected the code (invalid_grant)")
         .Err(RefreshErr.Failed(reason)) => login_failed(exchange_failure(reason))
+    }
+}
+
+fn token_file_holds(wanted: str, data_dir: str) -> bool needs { std.sys.Fs } {
+    match load_chatgpt(data_dir) {
+        .Some(stored) => std.json.encode<ChatgptTokens>(stored) == wanted
+        .None => false
     }
 }
 

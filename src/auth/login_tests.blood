@@ -63,6 +63,13 @@ fn finish(line: str, pasted: str, status: u16, reply: str) -> Login needs { std.
     finish_in(dir.path(), line, pasted, status, reply)?
 }
 
+fn set_mode(mode: str, path: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("/bin/chmod")
+    std.sys.arg(mut cmd, mode)
+    std.sys.arg(mut cmd, path)
+    let _ = std.sys.Process.run(cmd)?
+}
+
 fn assert_refused(login: Login, why: str) needs { std.test.Asserts } {
     assert login.tokens.is_none()
     assert login.note.contains(why)
@@ -141,6 +148,20 @@ test "P-4.3 a login that cannot be saved returns no tokens and says so" {
         for secret in [CODE, STATE, VERIFIER, access_token(), "new-refresh"] {
             assert !login.note.contains(secret)
         }
+    }
+}
+
+test "P-4.3 a save that fails after replacing the token file still returns the tokens" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("codex-video-login")?
+        defer dir.close()?
+        std.sys.Fs.write(chatgpt_path(dir.path()), std.bytes.of_str(STORED))?
+        set_mode("300", dir.path())?
+        let ran = try finish_in(dir.path(), callback_line("code=$CODE&state=$STATE"), "", 200, token_reply())
+        set_mode("700", dir.path())?
+        let login = ran?
+        assert_saved(login, CODE)?
+        assert login.note == "chatgpt tokens saved"
     }
 }
 

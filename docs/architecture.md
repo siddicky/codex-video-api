@@ -12,7 +12,7 @@ For `POST /v1/responses`:
 4. `codex/body.blood` removes the output caps and sets `"stream": true`.
 5. `auth/refresh.blood` loads the saved login and refreshes it when it is close to expiry.
 6. `codex/request.blood` builds the call to `/backend-api/codex/responses`, and `server/responses.blood` sends it.
-7. For a client that did not ask for a stream, `codex/sse.blood` takes the `response` object of the first `response.completed` event out of the SSE text. When it finds none, the SSE text is passed on as it is.
+7. For a reply with status 200 to a client that did not ask for a stream, `codex/sse.blood` takes the `response` member of the first `response.completed` event out of the SSE text. When it finds none, the SSE text is passed on as it is.
 8. The reply is written back in one piece.
 
 ## Module map
@@ -32,7 +32,7 @@ Paths are relative to `src/`. Each `*_tests.blood` file sits beside the code it 
 | `server/reply.blood` | HTTP replies and error bodies |
 | `codex/request.blood` | Headers and the request to Codex |
 | `codex/body.blood` | Body edits |
-| `codex/sse.blood` | `response` object of the first `response.completed` event |
+| `codex/sse.blood` | `response` member of the first `response.completed` event |
 | `codex/models.blood` | Model list and Codex client name |
 | `auth/login.blood` | The `login` command |
 | `auth/pkce.blood` | PKCE values and `state` |

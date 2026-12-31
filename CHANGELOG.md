@@ -32,6 +32,6 @@
 First version.
 
 - `POST /v1/responses` answers questions about videos by sending frames to ChatGPT Codex.
-- Replies as one JSON object, or as SSE with `"stream": true`.
+- A successful reply is normally one JSON `response`, or SSE with `"stream": true`.
 - `GET /v1/models` and `GET /health`.
 - `serve`, `login` and `status` commands.

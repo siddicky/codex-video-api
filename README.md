@@ -23,11 +23,11 @@ The model sees sampled frames, not the video file. There is no audio.
 
 A failed login can still exit with status 0, so read what it prints.
 
-Clients need the server's API key. It is created in `data/api/api_key` the first time you run `serve`, `login` or `status`, and is never printed. Send it as `x-api-key` or as `Authorization: Bearer`.
+Clients of the `/v1` routes need the server's API key. If there is none, `serve`, `login` or `status` creates it, by default in `data/api/api_key`, and does not print it. Send it as `x-api-key` or as `Authorization: Bearer`.
 
 ## Example
 
-With the server running, ask about `clip.mp4`. The body goes through a pipe because a video is too large for a command-line argument.
+With the server running, ask about `clip.mp4`. The body goes through a pipe because a video can be too large for a command-line argument.
 
 ```sh
 {
@@ -45,9 +45,11 @@ KEY
 
 The key header goes to curl on file descriptor 3, so the key stays out of the process list.
 
-A successful reply is one JSON `response` object. If the server cannot take one out of what Codex sent, you get the SSE text as it is.
+Without `"stream": true` a successful reply is the JSON `response` that Codex produced. If the server cannot take it out of what Codex sent, you get the SSE text as it is.
 
-With `"stream": true` in the body the reply is SSE, but nothing arrives early: the whole SSE text comes only once the model has finished. Either way, give your client a timeout of several minutes.
+With `"stream": true` a successful reply is SSE, and all of it arrives only once the model has finished. Either way, give your client a timeout of several minutes.
+
+The server's errors that [docs/api.md](docs/api.md#errors) lists in its table are JSON. A reply from Codex that is not 200 is passed on with its own status, content type and body, with or without `"stream": true`.
 
 ## Documentation
 

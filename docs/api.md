@@ -24,7 +24,7 @@ A video is a content block of a message in the `input` list:
 
 The block is replaced when its `type` is `input_file` and its `file_data` starts with `data:video/`. It has to be a base64 data URL. Each frame is sent as an image with a text label that holds the frame number and an estimate of its time in the video. Other blocks are passed on unchanged.
 
-Each video gets its own temp folder, so concurrent video requests do not share frames.
+Each video gets its own temp folder.
 
 `input` must be a list of messages. A bare string, which the public Responses API accepts, is refused by the Codex backend with `Input must be a list`.
 
@@ -33,22 +33,24 @@ Each video gets its own temp folder, so concurrent video requests do not share f
 Body:
 
 - Sets `"stream": true` on the call to Codex, because the Codex backend only accepts streamed calls.
-- Removes `max_output_tokens` and `max_completion_tokens`, because the backend rejects them. Output length is not capped.
+- Removes `max_output_tokens` and `max_completion_tokens`, because the backend rejects them. The server sets no cap on the output tokens; a reply from Codex can be at most 64 MiB.
 - Replaces video blocks with frames.
 - Does not add `store`. Send `"store": false` yourself, because the backend rejects calls without it.
-- Does not convert `input`.
+- Does not turn a string `input` into a list.
 
 Headers:
 
 - The server sets `content-type`, `accept`, `authorization`, `chatgpt-account-id`, `originator`, `version`, `user-agent` and `session_id` itself. Its values win over the client's.
 - These client headers are not passed on: `x-api-key`, `authorization`, `host`, `content-length`, `accept-encoding`, `connection`, `keep-alive`, `transfer-encoding`, `te`, `trailer`, `upgrade`, and those that start with `proxy-` or `x-forwarded-`.
-- All other client headers, `cookie` included, are passed on to Codex by name. Of a repeated header only the last value is sent, and a value that is not valid is dropped without an error.
+- Other client headers with a valid value, `cookie` included, are passed on to Codex by name. A repeated client header is sent once, with its last valid value.
 
 ## Replies
 
-Without `"stream": true` the server waits for the model and returns the `response` object of the first event in the SSE text that holds the exact text `"type":"response.completed"`. If the backend answers 200 and the server finds no such event, or cannot read a `response` object from it, you get the SSE text as it is.
+Without `"stream": true`, when Codex answers 200, the server returns, as JSON, the `response` member of the first event in the SSE text that holds the exact text `"type":"response.completed"`. If the server finds no such event, or cannot read a `response` member from it, you get the SSE text as it is.
 
-With `"stream": true` the reply is SSE, but it arrives only once the model has finished, as one piece. Nothing arrives early.
+With `"stream": true` a successful reply is SSE, and all of it arrives only once the model has finished.
+
+A reply from Codex that is not 200 is passed on with its own status, content type and body, with or without `"stream": true`.
 
 ## Errors
 
@@ -56,15 +58,15 @@ The errors in this table have an OpenAI-shaped JSON body: `{"error":{"message":"
 
 | Status | Meaning |
 | --- | --- |
-| 400 | The body is not a valid JSON object, or a video could not be expanded. The message says why. |
+| 400 | The server cannot read the body as a JSON object, or a video could not be expanded. The message says why. |
 | 401 | Missing or wrong API key (`invalid x-api-key`). |
 | 404 | No such route or method. |
-| 502 | The call to Codex failed, or a refreshed login could not be saved, so there is no reply to pass on. |
+| 502 | The call to Codex failed (a reply over 64 MiB included), or a refreshed login could not be saved. |
 | 503 | Not logged in, or the login was rejected on refresh. Run `./run.sh login`. |
 
-Any reply from Codex that is not 200 is passed on with its own status and body, so a 400 or 401 can also come from Codex.
+Because replies from Codex that are not 200 are passed on, a 400 or 401 can also come from Codex.
 
-A request body over 128 MiB gets status 413 with a plain text body.
+A request that the HTTP layer itself refuses gets a plain text body, for example status 413 for a body over 128 MiB.
 
 ## Limits
 
@@ -73,9 +75,9 @@ A request body over 128 MiB gets status 413 with a plain text body.
 - Frames are taken at 2 frames per second, and at a lower rate for clips longer than 32 s.
 - The lower rate is meant to keep a video to 64 frames. The server works it out from the duration that `ffprobe` reports and gives `ffmpeg` no hard limit. When `ffprobe` reports no duration, the rate does not drop, and a wrong duration can give more than 64 frames.
 - A request body can be at most 128 MiB. Base64 adds a third, so one video can be about 95 MiB.
-- Any video format that your `ffmpeg` decodes works.
+- A video must be in a format that your `ffmpeg` can decode.
 - A reply from Codex can be at most 64 MiB. A larger one gives status 502.
 - Replies are buffered, with or without `"stream": true`. Allow minutes in your client timeout for long answers.
-- Token refresh is untested. The server refreshes the login when it is within 48 hours of expiry. That path has not run against the real service. If it fails, run `./run.sh login` again.
+- Token refresh is untested. On a request, the server refreshes a login that is within 48 hours of expiry. That path has not run against the real service. If it fails, run `./run.sh login` again.
 - This is not an OpenAI API account. It uses a ChatGPT subscription through the Codex backend. It may break when OpenAI changes the client protocol, and it may be against the plan's terms.
 - It is tied to one Codex CLI version. The headers and login parameters copy Codex CLI 0.180.0. A new CLI version may need changes in `src/config.blood` (version), `src/codex/models.blood` (client name and user agent), `src/codex/request.blood` (headers), and `src/auth/login.blood`, `src/auth/redirect.blood` and `src/auth/token_client.blood` (login parameters).

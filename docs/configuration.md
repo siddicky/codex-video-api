@@ -29,13 +29,13 @@ An unknown command prints the usage text and exits with status 2.
 
 `./run.sh login` prints a URL. Open it in a browser on the same machine: after you sign in, the browser is sent to `http://localhost:1455/auth/callback`, where the command is waiting. If a request arrives there without a code, the command asks you to paste the redirect URL. A redirect whose `state` is wrong or missing is refused.
 
-The browser page says `Login complete` even when the login then fails, so read the terminal. A failed login prints `chatgpt login failed: ...` and still exits with status 0. If port 1455 is already in use, the command stops with `blood failure: std.sys.IoError` and status 1.
+The browser page says `Login complete` even when the login then fails, so read the terminal. A login that fails after the redirect arrives prints `chatgpt login failed: ...` and still exits with status 0. If port 1455 is already in use, the command stops with `blood failure: std.sys.IoError` and status 1.
 
 The server signs in with the Codex CLI's OAuth client ID. It keeps its own login and does not read or change the Codex CLI's files.
 
 ## Files
 
-With `./run.sh`, a relative data folder is inside the repo. The default `data/` folder is in `.gitignore`.
+With `./run.sh`, a relative data folder is resolved from the repo folder. The default `data/` folder is in `.gitignore`.
 
 | File | Contents | Created by |
 | --- | --- | --- |

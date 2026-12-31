@@ -12,7 +12,6 @@ struct Login {
     note: str
     forms: Vec<str>
     file: str
-    mode: u16
 }
 
 fn callback_line(query: str) -> str {
@@ -33,13 +32,13 @@ fn token_reply() -> str {
     "{\"access_token\":\"${access_token()}\",\"refresh_token\":\"new-refresh\",\"expires_in\":3600}"
 }
 
-fn finish_in(dir: str, line: str, pasted: str, status: u16, reply: str) -> Login needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+fn finish_in(dir: str, line: str, pasted: str, status: u16, reply: str) -> Login needs { std.sys.Fs } fails { std.Malformed } {
     let path = chatgpt_path(dir)
     let route = http.StubRoute.text(http.Method.Post, http.StubMatch.Url { url: CODEX_TOKEN_URL }, status, reply)
     let config = http.ClientStubConfig.with_route(http.ClientStubConfig.empty(), route)
     provide { std.sys.Stdio.Capture, http.Client.Stub(config), std.sys.Clock.Fixed } {
         std.sys.Stdio.Capture.feed_text(pasted)
-        let outcome = finish_login(line, STATE, VERIFIER, dir)?
+        let outcome = finish_login(line, STATE, VERIFIER, dir)
         let forms: Vec<str> = []
         for request in http.ClientStubCtrl.requests() {
             match request.body {
@@ -47,12 +46,12 @@ fn finish_in(dir: str, line: str, pasted: str, status: u16, reply: str) -> Login
                 _ => forms.push("")
             }
         }
+        let written: Option<str> = try std.sys.Fs.read_text(path)
         Login {
             tokens: outcome.chatgpt.clone(),
             note: outcome.note.clone(),
             forms,
-            file: std.sys.Fs.read_text(path)?,
-            mode: std.sys.Fs.lstat(path)?.mode,
+            file: written ?? "",
         }
     }
 }
@@ -130,13 +129,28 @@ test "P-4.3 a token endpoint error or unreadable reply keeps the token file and 
     }
 }
 
+test "P-4.3 a login that cannot be saved returns no tokens and says so" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("codex-video-login")?
+        defer dir.close()?
+        std.sys.Fs.make_dir_all(chatgpt_path(dir.path()))?
+        let login = finish_in(dir.path(), callback_line("code=$CODE&state=$STATE"), "", 200, token_reply())?
+        assert login.forms.len() == 1
+        assert login.tokens.is_none()
+        assert login.note.contains("could not be saved")
+        for secret in [CODE, STATE, VERIFIER, access_token(), "new-refresh"] {
+            assert !login.note.contains(secret)
+        }
+    }
+}
+
 test "P-4.5 a successful login leaves chatgpt.json with mode 0600" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("codex-video-login")?
         defer dir.close()?
         let login = finish_in(dir.path(), callback_line("code=$CODE&state=$STATE"), "", 200, token_reply())?
         assert login.tokens.is_some()
-        assert login.mode & 0o777 == 0o600
+        assert std.sys.Fs.lstat(chatgpt_path(dir.path()))?.mode & 0o777 == 0o600
     }
 }
 

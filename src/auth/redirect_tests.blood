@@ -6,7 +6,13 @@ test "P-4.4 query_value reads whole parameter names and stops at each value end"
     for end in ["&x=1", "#x", " x", "\r", "\n"] {
         assert query_value("http://h/cb?state=b$end", "state") == "b"
     }
-    assert request_target("GET /auth/callback?code=c&state=b HTTP/1.1\r") == "/auth/callback?code=c&state=b"
+    for end in ["#", " ", "\r", "\n"] {
+        assert query_value("http://h/cb?code=c$end&state=b", "state") == ""
+    }
     let unset = try redirect_code("http://h/cb?code=c", "")
     assert unset.is_err()
+}
+
+test "P-4.6 request_target keeps only the target of a request line" {
+    assert request_target("GET /auth/callback?code=c&state=b HTTP/1.1\r") == "/auth/callback?code=c&state=b"
 }

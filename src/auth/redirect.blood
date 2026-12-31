@@ -54,22 +54,36 @@ pub fn request_target(line: str) -> str {
     line[from..to].clone()
 }
 
-fn ends_value(byte: u8) -> bool {
-    byte == '&' || byte == '#' || byte == ' ' || byte == '\r' || byte == '\n'
+fn ends_query(byte: u8) -> bool {
+    byte == '#' || byte == ' ' || byte == '\r' || byte == '\n'
+}
+
+fn query_of(url: str) -> str {
+    let from: u64 = 0
+    while from < url.len() && url.byte(from) != '?' && !ends_query(url.byte(from)) {
+        from += 1
+    }
+    let to = from
+    while to < url.len() && !ends_query(url.byte(to)) {
+        to += 1
+    }
+    url[from..to].clone()
 }
 
 /// The query value of the parameter named exactly `name`, empty when absent.
+/// The query starts at the first `?` and ends at the first `#`, space, CR or LF.
 pub fn query_value(url: str, name: str) -> str {
+    let query = query_of(url)
     let want = "$name="
     let i: u64 = 0
-    while i < url.len() {
-        if (url.byte(i) == '?' || url.byte(i) == '&') && url[i + 1..].starts_with(want) {
+    while i < query.len() {
+        if (i == 0 || query.byte(i) == '&') && query[i + 1..].starts_with(want) {
             let from = i + 1 + want.len()
             let to = from
-            while to < url.len() && !ends_value(url.byte(to)) {
+            while to < query.len() && query.byte(to) != '&' {
                 to += 1
             }
-            return url[from..to].clone()
+            return query[from..to].clone()
         }
         i += 1
     }

@@ -1,0 +1,20 @@
+namespace codex_video_api
+
+test "load_config: CODEX_VIDEO_HOST names the listen address and defaults to 127.0.0.1" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("codex-video-test")?
+        defer {
+            dir.close_quiet()
+        }
+        provide { std.sys.Env.Test } {
+            std.sys.Env.TestControl.set("CODEX_VIDEO_DATA_DIR", dir.path())
+            assert load_config()?.host.text() == "127.0.0.1"
+            std.sys.Env.TestControl.set("CODEX_VIDEO_HOST", "")
+            assert load_config()?.host.text() == "127.0.0.1"
+            std.sys.Env.TestControl.set("CODEX_VIDEO_HOST", "localhost")
+            assert load_config()?.host.text() == "127.0.0.1"
+            std.sys.Env.TestControl.set("CODEX_VIDEO_HOST", "192.168.1.20")
+            assert load_config()?.host.text() == "192.168.1.20"
+        }
+    }
+}

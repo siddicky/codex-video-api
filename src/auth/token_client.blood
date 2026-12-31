@@ -21,7 +21,7 @@ pub enum RefreshErr {
 fn execute(req: http.ClientRequest) -> Result<TokenReply, RefreshErr> needs { http.Client } {
     let res = match try http.Client.execute(req) {
         .Ok(res) => res
-        .Err(e) => return .Err(RefreshErr.Failed("upstream: $e"))
+        .Err(_) => return .Err(RefreshErr.Failed("the call to the token endpoint failed"))
     }
     let text = res.body.to_str() ?? ""
     if res.status == 200 {
@@ -33,10 +33,7 @@ fn execute(req: http.ClientRequest) -> Result<TokenReply, RefreshErr> needs { ht
         if text.contains("invalid_grant") {
             .Err(RefreshErr.InvalidGrant)
         } else {
-            let take = std.num.min(text.len(), 200)
-            let cut = std.bytes.Bytes.with_capacity(take)
-            cut.push_bytes(text[0..take])
-            .Err(RefreshErr.Failed(cut.to_str() ?? ""))
+            .Err(RefreshErr.Failed("the token endpoint answered with status ${res.status}"))
         }
     }
 }

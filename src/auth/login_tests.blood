@@ -205,3 +205,25 @@ test "P-4.7 a pasted URL with a bad state or no code sends no request" {
         }
     }
 }
+
+test "a refused refresh that repeats the refresh token keeps token and reply text out of the reason" {
+    let reply = "reply-text synthetic-refresh"
+    let route = http.StubRoute.text(http.Method.Post, http.StubMatch.Url { url: CODEX_TOKEN_URL }, 500, reply)
+    let config = http.ClientStubConfig.with_route(http.ClientStubConfig.empty(), route)
+    let tokens = ChatgptTokens {
+        access_token: "synthetic-access",
+        refresh_token: "synthetic-refresh",
+        account_id: "synthetic-account",
+        expires_at: 1,
+    }
+    provide { http.Client.Stub(config) } {
+        match refresh_chatgpt(tokens) {
+            .Err(RefreshErr.Failed(reason)) => {
+                assert reason == "the token endpoint answered with status 500"
+            }
+            _ => {
+                assert false
+            }
+        }
+    }
+}

@@ -80,7 +80,13 @@ fn blocking_reply(state: ProxyState, move p: Pending, date: [u8]) -> Reply needs
                     return Reply { status: 200, content_type: "application/json", body: completed }
                 }
             }
-            Reply { status: res.status, content_type: content_type_of(res), body: res.body }
+            let content_type = content_type_of(res)
+            let reply_body = if res.status == 200 {
+                res.body
+            } else {
+                redact(res.body, tokens.access_token)
+            }
+            Reply { status: res.status, content_type, body: reply_body }
         }
     }
 }

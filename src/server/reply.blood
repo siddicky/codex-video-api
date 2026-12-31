@@ -15,6 +15,26 @@ pub fn openai_error_body(message: str) -> Vec<u8> {
     out.into_vec()
 }
 
+/// `body` with every occurrence of `secret` replaced by `[redacted]`.
+pub fn redact(body: [u8], secret: str) -> Vec<u8> {
+    if secret.is_empty() {
+        return body.to_vec()
+    }
+    let needle = std.bytes.of_str(secret)
+    let out = std.bytes.Bytes.with_capacity(body.len)
+    let i: u64 = 0
+    while i < body.len {
+        if i + needle.len() <= body.len && bytes_eq(body[i..i + needle.len()], needle) {
+            out.push_str("[redacted]")
+            i += needle.len()
+        } else {
+            out.push_byte(body[i])
+            i += 1
+        }
+    }
+    out.into_vec()
+}
+
 /// A complete HTTP/1.1 reply written straight into the connection buffer.
 pub fn write_full(
     mut tx: std.bytes.Bytes,

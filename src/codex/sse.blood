@@ -1,7 +1,8 @@
 namespace codex_video_api
 
-/// The `response` object inside the final `response.completed` SSE event of a
-/// buffered upstream stream, or empty when the stream never completed.
+/// The `response` object inside the first `response.completed` SSE event of a
+/// buffered upstream stream, or empty when there is no such event or its
+/// `response` member cannot be read.
 pub fn extract_completed_response(sse: [u8]) -> Vec<u8> {
     let marker = std.bytes.of_str("\"type\":\"response.completed\"")
     let found: u64 = 0

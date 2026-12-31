@@ -1,6 +1,6 @@
-// Live check for the video API. Start it first, then: node check.mjs
+// Live check for the video API. Start it first, then: node scripts/smoke.mjs
 // Uses CODEX_VIDEO_URL and CODEX_VIDEO_KEY when set, otherwise 127.0.0.1:54650
-// and the key file data/api/api_key next to this folder.
+// and the key file data/api/api_key in the repo root.
 //
 // The video case needs a real clip: set VIDEO to a path under 100 MB (default clips/sample.mp4).
 // It spends one ChatGPT turn, so it is skipped when the file is missing.
@@ -9,12 +9,12 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const here = dirname(fileURLToPath(import.meta.url))
+const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const base = process.env.CODEX_VIDEO_URL ?? 'http://127.0.0.1:54650'
 let key = process.env.CODEX_VIDEO_KEY ?? ''
 if (!key) {
   try {
-    key = readFileSync(join(here, 'data', 'api', 'api_key'), 'utf8').trim()
+    key = readFileSync(join(root, 'data', 'api', 'api_key'), 'utf8').trim()
   } catch {
     console.error('no CODEX_VIDEO_KEY and no data/api/api_key; is the proxy started?')
     process.exit(1)
@@ -46,7 +46,7 @@ await call('bad bearer', '/v1/responses', { method: 'POST', headers: { authoriza
 await call('bad body', '/v1/responses', { method: 'POST', headers: auth, body: '{broken' }, 400, (t) => t.includes('invalid_request_error'))
 await call('no such route', '/nope', { headers: { 'x-api-key': key } }, 404, (t) => t.includes('no such route'))
 
-const video = process.env.VIDEO ?? join(here, 'clips', 'sample.mp4')
+const video = process.env.VIDEO ?? join(root, 'clips', 'sample.mp4')
 if (!existsSync(video)) {
   console.log('skip video: no clip at ' + video)
 } else {

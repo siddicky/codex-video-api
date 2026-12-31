@@ -1,5 +1,49 @@
 namespace codex_video_api
 
+enum Command {
+    Serve,
+    Login,
+    Status,
+    Help,
+    Unknown(str),
+}
+
+fn parse_command(move first: Option<str>) -> Command {
+    let text: str = match first {
+        .Some(word) => word
+        .None => "serve"
+    }
+    if text == "serve" {
+        .Serve
+    } else if text == "login" {
+        .Login
+    } else if text == "status" {
+        .Status
+    } else if text == "help" || text == "--help" || text == "-h" {
+        .Help
+    } else {
+        .Unknown(text)
+    }
+}
+
+fn usage_text() -> str {
+    r#"usage: ./run.sh [command]
+
+commands:
+  serve             run the API server (default)
+  login             sign in to ChatGPT
+  status            show the saved ChatGPT login
+  help, --help, -h  show this text
+
+variables (default):
+  CODEX_VIDEO_PORT      listen port (54650)
+  CODEX_VIDEO_HOST      listen address, IPv4 or localhost (localhost)
+  CODEX_VIDEO_DATA_DIR  folder for the API key and login (data/api)
+  CODEX_VERSION         Codex version sent upstream (0.180.0)
+  CODEX_UPSTREAM        upstream base URL (https://chatgpt.com)
+"#
+}
+
 fn status_text(data_dir: str) -> str needs { std.sys.Fs, std.sys.Clock } {
     let out = std.bytes.Bytes.with_capacity(160)
     out.push_str("chatgpt: ")

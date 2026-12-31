@@ -2,12 +2,7 @@ namespace codex_video_api
 
 fn serve_loop(cfg: Config) needs { std.sys.Net, std.sys.Clock, std.sys.Poll, http.StreamApp } fails { std.sys.IoError, http.RouteConflict } {
     let router = http.compile_stream_app()?
-    let ip: std.sys.Ipv4Addr = if cfg.host == "0.0.0.0" {
-        std.sys.Ipv4Addr.UNSPECIFIED
-    } else {
-        std.sys.Ipv4Addr.LOCALHOST
-    }
-    let addr = std.sys.SocketAddr.V4 { ip, port: cfg.port }
+    let addr = std.sys.SocketAddr.V4 { ip: cfg.host, port: cfg.port }
     let listener = std.sys.Net.listen(addr, std.sys.ListenOptions {})?
     let nb: Option<()> = try std.sys.Net.set_nonblocking(listener, true)
     if nb is .None {

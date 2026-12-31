@@ -10,3 +10,107 @@ test "passthrough keeps provider headers and drops hop and auth headers" {
     assert is_hop("Host")
     assert is_hop("X-Forwarded-For")
 }
+
+fn client_request(header_lines: str) -> http.Request fails { std.Malformed } {
+    let rx = std.bytes.Bytes.new()
+    rx.push_str("POST /v1/responses HTTP/1.1\r\n${header_lines}\r\n")
+    let scan: u64 = 0
+    match http.next_request(rx.view_of(), mut scan, 65_536) {
+        .Whole { req: wire } => http.Request.from_wire(wire, move rx)
+        _ => fail std.Malformed { at: scan }
+    }
+}
+
+fn test_config(data_dir: str) -> Config {
+    Config {
+        port: 0,
+        host: std.sys.Ipv4Addr.LOCALHOST,
+        data_dir: data_dir.clone(),
+        api_key: "",
+        codex_version: "0.180.0",
+        codex_upstream: "https://upstream.example",
+    }
+}
+
+fn test_tokens() -> ChatgptTokens {
+    ChatgptTokens {
+        access_token: "proxy-access",
+        refresh_token: "proxy-refresh",
+        account_id: "proxy-account",
+        expires_at: 0,
+    }
+}
+
+fn upstream_for(header_lines: str) -> http.ClientRequest fails { std.Malformed } {
+    let passthrough = collect_passthrough(client_request(header_lines)?)
+    build_chatgpt_request(test_config(""), test_tokens(), Vec.new<u8>(), passthrough, "proxy-session")
+}
+
+test "P-8.1 the proxy's eight headers each replace every value the client sent" {
+    let own = "Content-Type: text/plain\r\nAccept: */*\r\nAuthorization: Bearer client\r\nChatGPT-Account-Id: client-account\r\nOriginator: client-originator\r\nVersion: 1.2.3\r\nUser-Agent: client-agent\r\nSession_Id: client-session\r\n"
+    let req = upstream_for("Host: client.example\r\n$own$own")?
+    assert req.headers.get_all("content-type") == ["application/json"]
+    assert req.headers.get_all("accept") == ["text/event-stream"]
+    assert req.headers.get_all("authorization") == ["Bearer proxy-access"]
+    assert req.headers.get_all("chatgpt-account-id") == ["proxy-account"]
+    assert req.headers.get_all("originator") == ["codex_cli_rs"]
+    assert req.headers.get_all("version") == ["0.180.0"]
+    assert req.headers.get_all("user-agent") == ["codex_cli_rs/0.180.0 (Mac OS 15.6.0; arm64) codex-video-api"]
+    assert req.headers.get_all("session_id") == ["proxy-session"]
+}
+
+test "P-8.2 an ordinary client header passes through and hop and auth headers do not" {
+    let req = upstream_for("x-app: keep\r\nAuthorization: Bearer client\r\nX-Api-Key: client-key\r\nConnection: keep-alive\r\nHost: client.example\r\nX-Forwarded-For: 203.0.113.7\r\n")?
+    assert (req.headers.get("x-app") ?? "").trim() == "keep"
+    assert req.headers.get_all("authorization") == ["Bearer proxy-access"]
+    assert !req.headers.contains("x-api-key")
+    assert !req.headers.contains("connection")
+    assert !req.headers.contains("host")
+    assert !req.headers.contains("x-forwarded-for")
+}
+
+test "P-8.3 the configured version and upstream shape the request" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("codex-video-test")?
+        defer {
+            dir.close_quiet()
+        }
+        provide { std.sys.Env.Test } {
+            std.sys.Env.TestControl.set("CODEX_VIDEO_DATA_DIR", dir.path())
+            std.sys.Env.TestControl.set("CODEX_VERSION", "9.9.9")
+            std.sys.Env.TestControl.set("CODEX_UPSTREAM", "https://upstream.example")
+            let req = build_chatgpt_request(load_config()?, test_tokens(), Vec.new<u8>(), Vec.new<Header>(), "proxy-session")
+            assert req.url == "https://upstream.example/backend-api/codex/responses"
+            assert req.headers.get_all("user-agent") == ["codex_cli_rs/9.9.9 (Mac OS 15.6.0; arm64) codex-video-api"]
+            assert req.headers.get_all("version") == ["9.9.9"]
+        }
+    }
+}
+
+test "P-8.4 the reply path sends the grant of an old four-field token file and leaves the file alone" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("codex-video-test")?
+        defer {
+            dir.close_quiet()
+        }
+        let path = std.path.join(dir.path(), "chatgpt.json")
+        let old = r#"{"access_token":"old-access","refresh_token":"old-refresh","account_id":"old-account","expires_at":4102444800000}"#
+        std.sys.Fs.write(path, std.bytes.of_str(old))?
+        let state = ProxyState { cfg: test_config(dir.path()) }
+        let stub = http.ClientStubConfig.empty().with_default_reply(http.StubReply.Ok { status: 200 })
+        provide { http.Client.Stub(move stub) } {
+            let pending = Pending {
+                plan: Plan.Chatgpt,
+                body: Vec.new<u8>(),
+                passthrough: Vec.new<Header>(),
+                want_stream: false,
+            }
+            assert blocking_reply(state, move pending, std.bytes.of_str(""))?.status == 200
+            let sent = http.ClientStubCtrl.requests()
+            assert sent.len() == 1
+            assert sent[0].headers.get_all("authorization") == ["Bearer old-access"]
+            assert sent[0].headers.get_all("chatgpt-account-id") == ["old-account"]
+        }
+        assert std.sys.Fs.read_text(path)? == old
+    }
+}

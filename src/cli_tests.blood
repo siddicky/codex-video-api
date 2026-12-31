@@ -1,0 +1,22 @@
+namespace codex_video_api
+
+fn command_name(move first: Option<str>) -> str {
+    match parse_command(first) {
+        .Serve => "serve"
+        .Login => "login"
+        .Status => "status"
+        .Help => "help"
+        .Unknown(text) => "unknown ${text}"
+    }
+}
+
+test "the first argument names the command" {
+    assert command_name(.None) == "serve"
+    assert command_name(.Some("serve")) == "serve"
+    assert command_name(.Some("login")) == "login"
+    assert command_name(.Some("status")) == "status"
+    assert command_name(.Some("help")) == "help"
+    assert command_name(.Some("--help")) == "help"
+    assert command_name(.Some("-h")) == "help"
+    assert command_name(.Some("stauts")) == "unknown stauts"
+}

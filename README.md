@@ -35,7 +35,7 @@ With the server running, ask about `clip.mp4`. The body goes through a pipe beca
   printf '{"type":"input_file","filename":"clip.mp4","file_data":"data:video/mp4;base64,'
   base64 < clip.mp4 | tr -d '\n'
   printf '"},{"type":"input_text","text":"Describe what happens in this video."}]}]}'
-} | curl -s --noproxy 127.0.0.1 http://127.0.0.1:54650/v1/responses \
+} | curl -q -s --noproxy 127.0.0.1 http://127.0.0.1:54650/v1/responses \
   -H @/dev/fd/3 \
   -H "content-type: application/json" \
   --data-binary @- 3<<KEY
